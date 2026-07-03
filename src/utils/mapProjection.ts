@@ -30,12 +30,17 @@ export function projectLatLng(
   region: MapRegion,
   size: MapSize,
 ): MapPoint {
-  const x =
-    ((lng - region.longitude) / region.longitudeDelta) * size.width +
-    size.width / 2;
-  const y =
-    ((region.latitude - lat) / region.latitudeDelta) * size.height +
-    size.height / 2;
+  if (size.width <= 0 || size.height <= 0) return { x: 0, y: 0 };
+
+  // Aspect Ratio Correction: Ensures mapping proportions match instead of stretching geometry
+  const containerAspectRatio = size.width / size.height;
+  
+  // Force the horizontal mapping engine to honor vertical map constraints symmetrically
+  const adjustedLngDelta = region.latitudeDelta * containerAspectRatio;
+
+  const x = ((lng - region.longitude) / adjustedLngDelta) * size.width + size.width / 2;
+  const y = ((region.latitude - lat) / region.latitudeDelta) * size.height + size.height / 2;
+
   return { x, y };
 }
 
