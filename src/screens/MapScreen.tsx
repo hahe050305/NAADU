@@ -28,7 +28,8 @@ function FloatingOliMarker({ lat, lng }: { lat: number; lng: number }) {
   return (
     <LocalMapView.Marker
       coordinate={{ latitude: lat, longitude: lng }}
-      anchor={{ x: 0.5, y: 0.5 }}
+      // Anchors perfectly in the center to maintain structural position during map rotation/zoom
+      anchor={{ x: 0.5, y: 0.5 }} 
     >
       <View style={fm.wrap}>
         <View style={fm.outerRing} />
@@ -45,14 +46,14 @@ function FloatingOliMarker({ lat, lng }: { lat: number; lng: number }) {
 }
 
 const fm = StyleSheet.create({
-  wrap: { alignItems: 'center' },
+  wrap: { alignItems: 'center', justifyContent: 'center', width: 48, height: 48 },
   outerRing: {
     position: 'absolute', width: 48, height: 48, borderRadius: 24,
-    borderWidth: 1, borderColor: '#f0c04040', top: -8,
+    borderWidth: 1, borderColor: '#f0c04040',
   },
   innerRing: {
     position: 'absolute', width: 34, height: 34, borderRadius: 17,
-    borderWidth: 1, borderColor: '#f0c04070', top: -1,
+    borderWidth: 1, borderColor: '#f0c04070',
   },
   core: {
     width: 32, height: 32, borderRadius: 16, backgroundColor: '#f0c040',
@@ -63,7 +64,8 @@ const fm = StyleSheet.create({
   icon:  { fontSize: 14, color: '#06060a', fontWeight: '900' },
   label: {
     backgroundColor: '#f0c040', borderRadius: 4,
-    paddingHorizontal: 6, paddingVertical: 2, marginTop: 3,
+    paddingHorizontal: 6, paddingVertical: 2, marginTop: 4,
+    position: 'absolute', bottom: -12,
   },
   labelText: { fontSize: 8, fontWeight: '900', color: '#06060a', letterSpacing: 1 },
 });
@@ -118,7 +120,6 @@ export default function MapScreen({
     }
   }, [zones]);
 
-  // Zoom to show user + Oli together — only after Oli confirmed
   useEffect(() => {
     if (exploration.floatingOli && location && mapRef.current) {
       const midLat = (location.lat + exploration.floatingOli.lat) / 2;
@@ -126,19 +127,17 @@ export default function MapScreen({
       mapRef.current.animateToRegion({
         latitude:      midLat,
         longitude:     midLng,
-        latitudeDelta:  0.001,
-        longitudeDelta: 0.001,
+        latitudeDelta:  0.004, // Slightly wider viewport so items aren't cropped out on screen edge bounds
+        longitudeDelta: 0.004,
       }, 600);
     }
   }, [exploration.floatingOli?.id]);
 
   const openZone = useCallback((zone: EnrichedZone) => {
-    // Lock zone collect until real GPS proximity confirmed
     setSelectedZone(zone);
     setSheetOpen(true);
   }, []);
 
-  // Called by ZoneSheet when user successfully collects a REAL zone's Oli
   const handleRealZoneCollected = useCallback((zoneId: string) => {
     onZoneVisited?.(zoneId);
     streakData.recordVisit();
@@ -167,7 +166,7 @@ export default function MapScreen({
     setOliVisible(false);
     exploration.resetExplore();
     mapRef.current?.animateToRegion({
-      latitude:      9.9252,
+      latitude:      9.9252, // Center Madurai Target Coordinate
       longitude:     78.1198,
       latitudeDelta:  0.12,
       longitudeDelta: 0.12,
@@ -212,7 +211,6 @@ export default function MapScreen({
               longitudeDelta: 0.006,
             }}
           >
-            {/* Floating Oli — only renders when confirmed by GPS */}
             {exploration.floatingOli && (
               <FloatingOliMarker
                 lat={exploration.floatingOli.lat}
@@ -220,7 +218,6 @@ export default function MapScreen({
               />
             )}
 
-            {/* Real zones — shown once beta complete, locked until visited */}
             {betaDone && zones.map(zone => {
               const isCollected = collectedZoneIds.includes(zone.id);
               return (
@@ -228,9 +225,10 @@ export default function MapScreen({
                   <LocalMapView.Circle
                     center={{ latitude: zone.lat, longitude: zone.lng }}
                     radius={COLLECT_RADIUS_METRES}
-                    fillColor={isCollected ? '#00e8c808' : '#f0c04008'}
-                    strokeColor={isCollected ? '#00e8c830' : '#f0c04030'}
-                    strokeWidth={1}
+                    // Opacity elevated to '25' so boundaries cleanly show up against tile street layers
+                    fillColor={isCollected ? '#00e8c825' : '#f0c04025'}
+                    strokeColor={isCollected ? '#00e8c880' : '#f0c04080'}
+                    strokeWidth={1.5}
                   />
                   <LocalMapView.Marker
                     coordinate={{ latitude: zone.lat, longitude: zone.lng }}
@@ -277,7 +275,6 @@ export default function MapScreen({
           pointerEvents="none"
         />
 
-        {/* Explore button — ONLY during 5-Oli beta tutorial. Hidden after. */}
         {!betaDone && (
           <ExploreButton
             state={exploration.state}
@@ -289,7 +286,6 @@ export default function MapScreen({
         )}
       </View>
 
-      {/* Real zone list — only after beta, locked status shown */}
       {betaDone && (
         <>
           <Text style={s.sectionLabel}>REAL MADURAI ZONES</Text>
