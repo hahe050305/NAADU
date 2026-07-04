@@ -1,6 +1,7 @@
 {
   "expo": {
     "name": "NAADU",
+    "scheme" : "NAADU",
     "slug": "naadu",
     "version": "1.0.0",
     "orientation": "portrait",

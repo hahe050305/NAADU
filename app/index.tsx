@@ -132,20 +132,25 @@ export default function Index() {
   useEffect(() => { checkFirstLaunch(); }, []);
 
   async function checkFirstLaunch() {
-  const seen     = await AsyncStorage.getItem('onboarding_done');
-  const playerId = await AsyncStorage.getItem('player_id');
-  const name     = await AsyncStorage.getItem('player_name');
+    const seen     = await AsyncStorage.getItem('onboarding_done');
+    const playerId = await AsyncStorage.getItem('player_id');
+    const name     = await AsyncStorage.getItem('player_name');
+    const localOli = await AsyncStorage.getItem('player_oli_count');
+    const localZones = await AsyncStorage.getItem('player_collected_zones');
 
-  if (playerId && name) {
-    setPlayer(p => ({ ...p, name }));
-    setFlow('app');
-  } else if (seen) {
-    setFlow('login');
-  } else {
-    setFlow('onboarding');
+    if (playerId && name) {
+      setPlayer({
+        name,
+        totalOli: localOli ? parseInt(localOli, 10) : 0,
+        collectedZoneIds: localZones ? JSON.parse(localZones) : [],
+      });
+      setFlow('app');
+    } else if (seen) {
+      setFlow('login');
+    } else {
+      setFlow('onboarding');
+    }
   }
-}
-  
 
   async function handleOnboardingDone() {
     await AsyncStorage.setItem('onboarding_done', 'true');
@@ -159,8 +164,15 @@ export default function Index() {
     setFlow('app');
   }
 
-  function handlePlayerUpdate(updated: PlayerState) {
+  // Auto-sync game state adjustments back to stable flash storage
+  async function handlePlayerUpdate(updated: PlayerState) {
     setPlayer(updated);
+    try {
+      await AsyncStorage.setItem('player_oli_count', updated.totalOli.toString());
+      await AsyncStorage.setItem('player_collected_zones', JSON.stringify(updated.collectedZoneIds));
+    } catch (e) {
+      console.warn("Storage sync failed:", e);
+    }
   }
 
   if (flow === 'loading') {

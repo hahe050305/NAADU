@@ -1,24 +1,22 @@
 // constants/zones.ts
-// Hardcoded Madurai landmark zones — used as fallback when
-// Google Places API hasn't responded yet, or user is offline.
+// Central landmark datasets — fallback when API hasn't responded or user is offline.
 
 export type RarityTier = 'common' | 'rare' | 'legendary';
 
 export interface Zone {
-  id:            string;
-  name:          string;
-  nameTamil?:    string;
-  tamilName?:    string;
-  emoji:         string;
-  lat:           number;
-  lng:           number;
-  rarity:        RarityTier;
-  description:   string;
-  auraName:      string;
-  radiusMeters?: number;
-  whispers?:     string[];
-  activeCount?:  number;
-  isSurging?:    boolean;
+  id:             string;
+  name:           string;
+  tamilName?:     string; // Kept consistent across definitions
+  emoji:          string;
+  lat:            number;
+  lng:            number;
+  rarity:         RarityTier;
+  description:    string;
+  auraName:       string;
+  radiusMeters?:  number;
+  whispers?:      string[];
+  activeCount?:   number;
+  isSurging?:     boolean;
 }
 
 export const MADURAI_ZONES: Zone[] = [
@@ -118,9 +116,16 @@ export const MADURAI_ZONES: Zone[] = [
   },
 ];
 
-// Helper — get zone by id
+// --- CRITICAL DYNAMIC EXPORT FIX ---
+// This acts as the master dataset array. If you add tracking arrays for other cities later, 
+// you simply merge them here (e.g., [...MADURAI_ZONES, ...CHENNAI_ZONES]) and your UI handles it instantly!
+export const ALL_ZONES: Zone[] = [
+  ...MADURAI_ZONES
+];
+
+// Helper — get zone by id from master list
 export const getZone = (id: string): Zone | undefined =>
-  MADURAI_ZONES.find(z => z.id === id);
+  ALL_ZONES.find(z => z.id === id);
 
 // Haversine distance formula (returns metres)
 export function getDistanceMetres(
