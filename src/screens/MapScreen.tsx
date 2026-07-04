@@ -1,98 +1,55 @@
 // screens/MapScreen.tsx
-// Infinite exploration after beta. Real zones only unlock on actual visit.
-// Floating Oli synced to confirmed GPS — no premature display.
-
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity, ScrollView,
   Dimensions, ActivityIndicator,
 } from 'react-native';
-import LocalMapView, { LocalMapViewHandle } from '../components/LocalMapView';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
+import { WebView } from 'react-native-webview';
 
-import { useLocation }        from '../hooks/useLocation';
-import { useNearbyZones }     from '../hooks/useNearbyZones';
-import { useExploration }     from '../hooks/useExploration';
-import { useStreak }          from '../hooks/useStreak';
+import { useLocation } from '../hooks/useLocation';
+import { useNearbyZones } from '../hooks/useNearbyZones';
+import { useExploration } from '../hooks/useExploration';
+import { useStreak } from '../hooks/useStreak';
 import { canCollect, COLLECT_RADIUS_METRES } from '../constants/zones';
 import { Colors, FontSize, Spacing, Radius } from '../constants/theme';
-import { EnrichedZone }       from '../hooks/useNearbyZones';
-import ZoneSheet              from '../components/ZoneSheet';
-import { SurgeModal }         from '../components/SurgeModal';
-import ExploreButton          from '../components/ExploreButton';
-import OliClaimedScreen       from '../components/OliClaimedScreen';
+import { EnrichedZone } from '../hooks/useNearbyZones';
+import ZoneSheet from '../components/ZoneSheet';
+import { SurgeModal } from '../components/SurgeModal';
+import ExploreButton from '../components/ExploreButton';
+import OliClaimedScreen from '../components/OliClaimedScreen';
+//import StreakBadge from '../components/StreakBadge';
+
 const { height: SH } = Dimensions.get('window');
-
-function FloatingOliMarker({ lat, lng }: { lat: number; lng: number }) {
-  return (
-    <LocalMapView.Marker
-      coordinate={{ latitude: lat, longitude: lng }}
-      // Anchors perfectly in the center to maintain structural position during map rotation/zoom
-      anchor={{ x: 0.5, y: 0.5 }} 
-    >
-      <View style={fm.wrap}>
-        <View style={fm.outerRing} />
-        <View style={fm.innerRing} />
-        <View style={fm.core}>
-          <Text style={fm.icon}>✦</Text>
-        </View>
-        <View style={fm.label}>
-          <Text style={fm.labelText}>OLI</Text>
-        </View>
-      </View>
-    </LocalMapView.Marker>
-  );
-}
-
-const fm = StyleSheet.create({
-  wrap: { alignItems: 'center', justifyContent: 'center', width: 48, height: 48 },
-  outerRing: {
-    position: 'absolute', width: 48, height: 48, borderRadius: 24,
-    borderWidth: 1, borderColor: '#f0c04040',
-  },
-  innerRing: {
-    position: 'absolute', width: 34, height: 34, borderRadius: 17,
-    borderWidth: 1, borderColor: '#f0c04070',
-  },
-  core: {
-    width: 32, height: 32, borderRadius: 16, backgroundColor: '#f0c040',
-    justifyContent: 'center', alignItems: 'center',
-    shadowColor: '#f0c040', shadowOpacity: 0.9, shadowRadius: 12,
-    shadowOffset: { width: 0, height: 0 }, elevation: 8,
-  },
-  icon:  { fontSize: 14, color: '#06060a', fontWeight: '900' },
-  label: {
-    backgroundColor: '#f0c040', borderRadius: 4,
-    paddingHorizontal: 6, paddingVertical: 2, marginTop: 4,
-    position: 'absolute', bottom: -12,
-  },
-  labelText: { fontSize: 8, fontWeight: '900', color: '#06060a', letterSpacing: 1 },
-});
-
-interface MapScreenProps {
-  playerName?:        string;
-  collectedZoneIds?:  string[];
-  onOliCollected?:    (totalOli: number) => void;
-  onZoneVisited?:     (zoneId: string) => void;
-}
+const MAP_HEIGHT = SH * 0.5;
 
 export default function MapScreen({
   playerName = 'Explorer',
   collectedZoneIds = [],
   onOliCollected,
   onZoneVisited,
-}: MapScreenProps) {
-  const { location }                          = useLocation();
-  const { zones, loading }                    = useNearbyZones(location);
-  const exploration                           = useExploration();
-  const streakData = useStreak();
-  const [selectedZone, setSelectedZone]       = useState<EnrichedZone | null>(null);
-  const [surgingZone,  setSurgingZone]        = useState<EnrichedZone | null>(null);
-  const [sheetOpen,    setSheetOpen]          = useState(false);
-  const [surgeOpen,    setSurgeOpen]          = useState(false);
-  const [oliVisible,   setOliVisible]         = useState(false);
-  const mapRef = useRef<LocalMapViewHandle>(null);
+}: {
+  playerName?: string;
+  collectedZoneIds?: string[];
+  onOliCollected?: (totalOli: number) => void;
+  onZoneVisited?: (zoneId: string) => void;
+}) {
+  const { location } = useLocation();
+  const { zones, loading } = useNearbyZones(location);
+  const exploration = useExploration();
+  
+  // FIXED: Destructured currentStreak exactly as required by your custom hook signatures
+  const { currentStreak, recordVisit } = useStreak();
+  const visitedToday = false; // Connect to your streak tracking completion flag if available
+
+  const [selectedZone, setSelectedZone] = useState<EnrichedZone | null>(null);
+  const [surgingZone, setSurgingZone] = useState<EnrichedZone | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [surgeOpen, setSurgeOpen] = useState(false);
+  const [oliVisible, setOliVisible] = useState(false);
+  
+  const webViewRef = useRef<WebView>(null);
 
   useEffect(() => {
     if (exploration.state === 'claimed') {
@@ -102,17 +59,6 @@ export default function MapScreen({
   }, [exploration.state]);
 
   useEffect(() => {
-    if (location && mapRef.current) {
-      mapRef.current.animateToRegion({
-        latitude:      location.lat,
-        longitude:     location.lng,
-        latitudeDelta:  0.006,
-        longitudeDelta: 0.006,
-      }, 800);
-    }
-  }, [location?.lat, location?.lng]);
-
-  useEffect(() => {
     const surging = zones.find(z => z.isSurging);
     if (surging && !surgingZone) {
       setSurgingZone(surging);
@@ -120,28 +66,51 @@ export default function MapScreen({
     }
   }, [zones]);
 
+  // Synchronize GPS coordinate updates directly into the Leaflet map runtime loop
   useEffect(() => {
-    if (exploration.floatingOli && location && mapRef.current) {
-      const midLat = (location.lat + exploration.floatingOli.lat) / 2;
-      const midLng = (location.lng + exploration.floatingOli.lng) / 2;
-      mapRef.current.animateToRegion({
-        latitude:      midLat,
-        longitude:     midLng,
-        latitudeDelta:  0.004, // Slightly wider viewport so items aren't cropped out on screen edge bounds
-        longitudeDelta: 0.004,
-      }, 600);
+    if (location && webViewRef.current) {
+      const dataPayload = {
+        type: 'UPDATE_STATE',
+        lat: location.lat,
+        lng: location.lng,
+        zones: exploration.isBetaDone ? zones.map(z => ({
+          id: z.id,
+          lat: z.lat,
+          lng: z.lng,
+          emoji: z.emoji,
+          isCollected: collectedZoneIds.includes(z.id),
+          rarity: z.rarity
+        })) : [],
+        floatingOli: exploration.floatingOli
+      };
+      webViewRef.current.postMessage(JSON.stringify(dataPayload));
     }
-  }, [exploration.floatingOli?.id]);
+  }, [location?.lat, location?.lng, zones, exploration.floatingOli, exploration.isBetaDone]);
 
-  const openZone = useCallback((zone: EnrichedZone) => {
-    setSelectedZone(zone);
-    setSheetOpen(true);
-  }, []);
+  const openZone = useCallback((zoneId: string) => {
+    const zoneMatch = zones.find(z => z.id === zoneId);
+    if (zoneMatch) {
+      setSelectedZone(zoneMatch);
+      setSheetOpen(true);
+    }
+  }, [zones]);
+
+  // Listen for interactive element marker taps coming from Leaflet's thread
+  const handleWebViewMessage = (event: any) => {
+    try {
+      const msg = JSON.parse(event.nativeEvent.data);
+      if (msg.type === 'MARKER_TAP') {
+        openZone(msg.zoneId);
+      }
+    } catch (err) {
+      console.warn("WebView Message Error:", err);
+    }
+  };
 
   const handleRealZoneCollected = useCallback((zoneId: string) => {
     onZoneVisited?.(zoneId);
-    streakData.recordVisit();
-  }, [onZoneVisited, streakData]);
+    recordVisit();
+  }, [onZoneVisited, recordVisit]);
 
   const sortedZones = [...zones].sort((a, b) => {
     if (a.isSurging && !b.isSurging) return -1;
@@ -150,6 +119,7 @@ export default function MapScreen({
   });
 
   const closestZone = sortedZones[0];
+  const betaDone = exploration.isBetaDone;
 
   function handleExplorePress() {
     if (exploration.state === 'idle' || exploration.state === 'claimed') {
@@ -165,22 +135,97 @@ export default function MapScreen({
   function handleGoOutside() {
     setOliVisible(false);
     exploration.resetExplore();
-    mapRef.current?.animateToRegion({
-      latitude:      9.9252, // Center Madurai Target Coordinate
-      longitude:     78.1198,
-      latitudeDelta:  0.12,
-      longitudeDelta: 0.12,
-    }, 1000);
   }
 
-  const betaDone = exploration.isBetaDone;
+  // Pure CartoDB Dark Matter CSS/HTML stack injected directly into the native frame
+  const leafletHTML = `
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+      <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+      <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+      <style>
+        body, html, #map { margin: 0; padding: 0; height: 100%; width: 100%; background-color: #0e0e1a; }
+        .custom-emoji-marker { font-size: 22px; text-align: center; line-height: 30px; }
+        .oli-marker { color: #f0c040; font-size: 26px; font-weight: bold; text-shadow: 0 0 8px #f0c040; animation: pulse 1.5s infinite alternate; }
+        @keyframes pulse { from { transform: scale(0.9); } to { transform: scale(1.1); } }
+      </style>
+    </head>
+    <body>
+      <div id="map"></div>
+      <script>
+        var map = L.map('map', { zoomControl: false, attributionControl: false }).setView([9.9252, 78.1198], 16);
+        
+        L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+          maxZoom: 20
+        }).addTo(map);
+
+        var userMarker = L.circleMarker([0, 0], { radius: 7, color: '#ffffff', fillColor: '#00e8c8', fillOpacity: 1, weight: 2 }).addTo(map);
+        var zoneLayerGroup = L.layerGroup().addTo(map);
+        var oliMarker = null;
+        var firstLock = true;
+
+        window.addEventListener('message', function(e) {
+          var payload = JSON.parse(e.data);
+          if (payload.type === 'UPDATE_STATE') {
+            var uLat = payload.lat;
+            var uLng = payload.lng;
+            
+            userMarker.setLatLng([uLat, uLng]);
+            if (firstLock) {
+              map.setView([uLat, uLng], 16);
+              firstLock = false;
+            }
+
+            zoneLayerGroup.clearLayers();
+
+            payload.zones.forEach(function(zone) {
+              L.circle([zone.lat, zone.lng], {
+                radius: ${COLLECT_RADIUS_METRES},
+                color: zone.isCollected ? '#00e8c8' : '#f0c040',
+                weight: 1,
+                fillColor: zone.isCollected ? '#00e8c8' : '#f0c040',
+                fillOpacity: 0.05
+              }).addTo(zoneLayerGroup);
+
+              var emojiIcon = L.divIcon({
+                html: '<div class="custom-emoji-marker">' + zone.emoji + '</div>',
+                className: 'dummy-class',
+                iconSize: [30, 30],
+                iconAnchor: [15, 15]
+              });
+
+              var marker = L.marker([zone.lat, zone.lng], { icon: emojiIcon }).addTo(zoneLayerGroup);
+              marker.on('click', function() {
+                window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'MARKER_TAP', zoneId: zone.id }));
+              });
+            });
+
+            if (payload.floatingOli) {
+              var oliIcon = L.divIcon({ html: '<div class="oli-marker">✦</div>', className: 'dummy-oli', iconSize: [30, 30], iconAnchor: [15, 15] });
+              if (!oliMarker) {
+                oliMarker = L.marker([payload.floatingOli.lat, payload.floatingOli.lng], { icon: oliIcon }).addTo(map);
+              } else {
+                oliMarker.setLatLng([payload.floatingOli.lat, payload.floatingOli.lng]);
+              }
+            } else if (oliMarker) {
+              map.removeLayer(oliMarker);
+              oliMarker = null;
+            }
+          }
+        });
+      </script>
+    </body>
+    </html>
+  `;
 
   return (
     <SafeAreaView style={s.safe}>
-
       <View style={s.topBar}>
         <Text style={s.brand}>NAADU</Text>
         <View style={s.topRight}>
+          {/* <StreakBadge streak={currentStreak} visitedToday={visitedToday} /> */}
           <View style={s.oliPill}>
             <Text style={s.oliStar}>✦</Text>
             <Text style={s.oliCount}>{exploration.olisFound} Oli</Text>
@@ -199,62 +244,19 @@ export default function MapScreen({
 
       <View style={s.mapWrap}>
         {location ? (
-          <LocalMapView
-            ref={mapRef}
-            style={s.map}
-            showsUserLocation={true}
-            userLocation={location}
-            initialRegion={{
-              latitude:      location.lat,
-              longitude:     location.lng,
-              latitudeDelta:  0.006,
-              longitudeDelta: 0.006,
-            }}
-          >
-            {exploration.floatingOli && (
-              <FloatingOliMarker
-                lat={exploration.floatingOli.lat}
-                lng={exploration.floatingOli.lng}
-              />
-            )}
-
-            {betaDone && zones.map(zone => {
-              const isCollected = collectedZoneIds.includes(zone.id);
-              return (
-                <React.Fragment key={zone.id}>
-                  <LocalMapView.Circle
-                    center={{ latitude: zone.lat, longitude: zone.lng }}
-                    radius={COLLECT_RADIUS_METRES}
-                    // Opacity elevated to '25' so boundaries cleanly show up against tile street layers
-                    fillColor={isCollected ? '#00e8c825' : '#f0c04025'}
-                    strokeColor={isCollected ? '#00e8c880' : '#f0c04080'}
-                    strokeWidth={1.5}
-                  />
-                  <LocalMapView.Marker
-                    coordinate={{ latitude: zone.lat, longitude: zone.lng }}
-                    onPress={() => openZone(zone)}
-                  >
-                    <View style={[
-                      s.marker,
-                      isCollected && s.markerCollected,
-                      zone.rarity === 'legendary' && !isCollected && s.markerLegendary,
-                    ]}>
-                      <Text style={s.markerEmoji}>{zone.emoji}</Text>
-                      {isCollected && (
-                        <View style={s.markerCheck}>
-                          <Text style={s.markerCheckText}>✓</Text>
-                        </View>
-                      )}
-                    </View>
-                  </LocalMapView.Marker>
-                </React.Fragment>
-              );
-            })}
-          </LocalMapView>
+          <WebView
+            ref={webViewRef}
+            originWhitelist={['*']}
+            source={{ html: leafletHTML }}
+            onMessage={handleWebViewMessage}
+            domStorageEnabled={true}
+            javaScriptEnabled={true}
+            style={{ backgroundColor: '#0e0e1a', flex: 1 }}
+          />
         ) : (
           <View style={s.mapLoading}>
             <ActivityIndicator color={Colors.gold} size="large" />
-            <Text style={s.mapLoadingText}>Getting your location...</Text>
+            <Text style={s.mapLoadingText}>Awaiting secure GPS satellite feed...</Text>
           </View>
         )}
 
@@ -301,7 +303,7 @@ export default function MapScreen({
                   return (
                     <TouchableOpacity key={zone.id}
                       style={[s.zoneRow, isCollected && s.zoneRowDone]}
-                      onPress={() => openZone(zone)}>
+                      onPress={() => openZone(zone.id)}>
                       <Text style={s.zrEmoji}>{zone.emoji}</Text>
                       <View style={s.zrInfo}>
                         <Text style={s.zrName}>{zone.name}</Text>
@@ -331,7 +333,7 @@ export default function MapScreen({
         zone={surgingZone}
         open={surgeOpen}
         onClose={() => setSurgeOpen(false)}
-        onGo={() => { setSurgeOpen(false); if (surgingZone) openZone(surgingZone); }}
+        onGo={() => { setSurgeOpen(false); if (surgingZone) openZone(surgingZone.id); }}
       />
 
       <OliClaimedScreen
@@ -345,6 +347,7 @@ export default function MapScreen({
           distanceLabel: closestZone.distanceLabel,
           description: closestZone.description,
         } : null}
+        // FIXED: Removed JSX attribute duplications
         onContinue={handleOliContinue}
         onGoOutside={handleGoOutside}
       />
@@ -354,7 +357,6 @@ export default function MapScreen({
 
 const s = StyleSheet.create({
   safe: { flex: 1, backgroundColor: Colors.black },
-
   topBar: {
     flexDirection: 'row', justifyContent: 'space-between',
     alignItems: 'center', paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm,
@@ -378,34 +380,19 @@ const s = StyleSheet.create({
   betaTag:  { fontSize: 9, color: Colors.gold, fontWeight: '800', letterSpacing: 2 },
   betaText: { fontSize: 11, color: Colors.fg2, flex: 1 },
 
-  mapWrap: { height: SH * 0.5, position: 'relative' },
-  map:     { flex: 1 },
+  mapWrap: { height: MAP_HEIGHT, position: 'relative' },
   mapLoading: {
     flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: Colors.ink,
   },
   mapLoadingText: { color: Colors.fg2, marginTop: 12, fontSize: FontSize.sm },
   mapFade: { position: 'absolute', bottom: 0, left: 0, right: 0, height: 60 },
 
-  marker: {
-    width: 38, height: 38, borderRadius: 10,
-    backgroundColor: '#1c1c2a', borderWidth: 1, borderColor: '#f0c04040',
-    justifyContent: 'center', alignItems: 'center',
-  },
-  markerCollected: { borderColor: Colors.cyan, backgroundColor: '#00e8c815' },
-  markerLegendary: { borderColor: Colors.gold },
-  markerEmoji:     { fontSize: 18 },
-  markerCheck: {
-    position: 'absolute', top: -6, right: -6,
-    backgroundColor: Colors.cyan, borderRadius: 8,
-    width: 16, height: 16, justifyContent: 'center', alignItems: 'center',
-  },
-  markerCheckText: { color: Colors.black, fontSize: 10, fontWeight: '900' },
-
   activeZonesBadge: {
     position: 'absolute', top: 14, left: 14,
     backgroundColor: '#0e0e16cc', borderRadius: Radius.full,
     paddingVertical: 6, paddingHorizontal: 12,
     borderWidth: 1, borderColor: '#ffffff0a',
+    zIndex: 30,
   },
   activeZonesText: { color: Colors.fg2, fontSize: FontSize.xs },
 
