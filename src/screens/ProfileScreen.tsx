@@ -1,8 +1,10 @@
 // screens/ProfileScreen.tsx
-import React from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
+import React, { useState, useEffect } from 'react';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Colors, FontSize, Spacing, Radius } from '../constants/theme';
+import { supabase } from '../services/ExplorationService';
+import * as Application from 'expo-application';
 
 function getAchievements(oliCount: number, zonesVisited: number) {
   return [
@@ -39,28 +41,58 @@ function getXPProgress(oliCount: number): number {
   return Math.min(100, Math.round(((oliCount - prev) / (next - prev)) * 100));
 }
 
-interface Props {
-  playerName?:   string;
-  oliCount?:     number;
-  zonesVisited?: number;
-  onLogout?:     () => void;
-}
+export default function ProfileScreen({ onLogout }: { onLogout?: () => void }) {
+  const [profile, setProfile] = useState<{ username: string; oli_count: number } | null>(null);
+  const [loading, setLoading] = useState(true);
 
-export default function ProfileScreen({
-  playerName   = 'Explorer',
-  oliCount     = 0,
-  zonesVisited = 0,
-  onLogout,
-}: Props) {
-  // If active boundaries are strictly validated on arrival, 
-  // total checked zones should match your core collected oliCount value.
-  const dynamicZonesVisited = zonesVisited > 0 ? zonesVisited : oliCount;
+  useEffect(() => {
+    async function loadLiveProfile() {
+      try {
+        // FIXED: Corrected lowercase casing to getAndroidId() and used direct Platform named import
+        const deviceId = Platform.OS === 'android' 
+          ? await Application.getAndroidId() 
+          : await Application.getIosIdForVendorAsync();
 
-  const level        = getLevel(oliCount);
-  const title        = getTitle(oliCount);
-  const xpProgress   = getXPProgress(oliCount);
-  const achievements = getAchievements(oliCount, dynamicZonesVisited);
-  const earnedCount  = achievements.filter(a => a.earned).length;
+        if (!deviceId) return;
+
+        // Reactive DB Hook: Queries real user entries tracking updates
+        const { data, error } = await supabase
+          .from('user_profiles')
+          .select('username, oli_count')
+          .eq('device_id', deviceId)
+          .single();
+
+        if (data) {
+          setProfile({
+            username: data.username,
+            oli_count: data.oli_count ?? 0
+          });
+        }
+      } catch (err) {
+        console.error("Profile Engine failed to pull:", err);
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    loadLiveProfile();
+  }, []);
+
+  if (loading) {
+    return (
+      <SafeAreaView style={[s.safe, { justifyContent: 'center', alignItems: 'center' }]}>
+        <ActivityIndicator color={Colors.gold} size="large" />
+      </SafeAreaView>
+    );
+  }
+
+  const name = profile?.username ?? 'Explorer_Unknown';
+  const oliCount = profile?.oli_count ?? 0;
+  const level = getLevel(oliCount);
+  const title = getTitle(oliCount);
+  const xpProgress = getXPProgress(oliCount);
+  const achievements = getAchievements(oliCount, oliCount);
+  const earnedCount = achievements.filter(a => a.earned).length;
 
   return (
     <SafeAreaView style={s.safe}>
@@ -74,7 +106,7 @@ export default function ProfileScreen({
               <Text style={s.levelText}>LV.{level}</Text>
             </View>
           </View>
-          <Text style={s.playerName}>{playerName.toUpperCase()}</Text>
+          <Text style={s.playerName}>{name.toUpperCase()}</Text>
           <Text style={s.playerTitle}>{title}</Text>
         </View>
 
@@ -94,7 +126,7 @@ export default function ProfileScreen({
             <Text style={s.statLbl}>OLI</Text>
           </View>
           <View style={s.statCard}>
-            <Text style={[s.statVal, { color: Colors.cyan }]}>{dynamicZonesVisited}</Text>
+            <Text style={[s.statVal, { color: Colors.cyan }]}>{oliCount}</Text>
             <Text style={s.statLbl}>ZONES</Text>
           </View>
           <View style={s.statCard}>

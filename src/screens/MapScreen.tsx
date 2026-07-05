@@ -21,9 +21,23 @@ import ExploreButton from '../components/ExploreButton';
 import OliClaimedScreen from '../components/OliClaimedScreen';
 import { fetchAuraTrail } from '../utils/auraRouter'; 
 import { ProgressPayload } from '../components/ZoneSheet';
+import { syncDeviceProfile } from '../services/ExplorationService'; 
+import { supabase } from '../services/ExplorationService';
 
 const { height: SH } = Dimensions.get('window');
 const MAP_HEIGHT = SH * 0.45;
+
+// Haversine formula backup helper if the database rpc returns 0 meters falsely
+function computeFallbackDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const R = 6371000; // meters
+  const dLat = (lat2 - lat1) * Math.PI / 180;
+  const dLon = (lon2 - lon1) * Math.PI / 180;
+  const a = 
+    Math.sin(dLat/2) * Math.sin(dLat/2) +
+    Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLon/2) * Math.sin(dLon/2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+  return R * c;
+}
 
 export default function MapScreen({
   playerName = 'Explorer',
@@ -37,20 +51,28 @@ export default function MapScreen({
   onZoneVisited?: (zoneId: string) => void;
 }) {
   const { location } = useLocation();
-  const { zones, loading } = useNearbyZones(location);
+  const { zones: mockZones, loading: mockLoading } = useNearbyZones(location);
   const exploration = useExploration();
   
   const { currentStreak, recordVisit } = useStreak();
   const [isDemoMode, setIsDemoMode] = useState(true);
+
+  // Active state repositories for live database targets
+  const [dbZones, setDbZones] = useState<EnrichedZone[]>([]);
+  const [dbLoading, setDbLoading] = useState(false);
 
   const [selectedZone, setSelectedZone] = useState<EnrichedZone | null>(null);
   const [surgingZone, setSurgingZone] = useState<EnrichedZone | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [surgeOpen, setSurgeOpen] = useState(false);
   const [oliVisible, setOliVisible] = useState(false);
+  const [isAttuning, setIsAttuning] = useState(false); // State tracker for persistent path HUD overlay
   
   const webViewRef = useRef<WebView>(null);
-  const mapRef = useRef<WebView>(null);
+
+  // Unified controller switches sources instantly between mock simulation and real PostGIS locations
+  const zones = isDemoMode ? mockZones : dbZones;
+  const loading = isDemoMode ? mockLoading : dbLoading;
 
   useEffect(() => {
     if (exploration.state === 'claimed' && location) {
@@ -67,6 +89,7 @@ export default function MapScreen({
     }
   }, [zones]);
 
+  // Synchronizes your layout state directly with the inner rendering engine of the Leaflet layer
   useEffect(() => {
     if (location && webViewRef.current) {
       const renderRealZones = !isDemoMode || exploration.isBetaDone;
@@ -89,6 +112,121 @@ export default function MapScreen({
     }
   }, [location?.lat, location?.lng, zones, exploration.floatingOli, isDemoMode, exploration.isBetaDone, collectedZoneIds]);
 
+  // Isolated Background Service Hook for Zero-Login Registry Synchronization
+  useEffect(() => {
+    const runSilentRegistry = async () => {
+      try {
+        console.log("🔗 Initializing backend connection...");
+        const profile = await syncDeviceProfile();
+        if (profile) {
+          console.log(`✅ Success! Logged in as: ${profile.username}`);
+        }
+      } catch (err) {
+        console.error("Silent registry initiation hook errored out:", err);
+      }
+    };
+    
+    runSilentRegistry();
+  }, []);
+
+  // Dynamic Radar Fetch Engine for Nearby Olis with Location-Adaptive Naming Structure
+  useEffect(() => {
+    const fetchSurroundingOlis = async () => {
+      if (location?.lat && location?.lng) {
+        if (!isDemoMode) setDbLoading(true);
+        try {
+          console.log(`📡 Radar scanning at: ${location.lat}, ${location.lng}`);
+          
+          const { data, error } = await supabase.rpc('get_nearby_olis', {
+            user_lat: location.lat,
+            user_long: location.lng,
+            radius_meters: 1500.0
+          });
+
+          if (error) {
+            console.error("Database tracking loop error:", error);
+            return;
+          }
+
+          if (data) {
+            console.log(`✨ Found ${data.length} dynamic checkpoints in your perimeter!`);
+            
+            const mappedOlis: EnrichedZone[] = data.map((oli: any, index: number) => {
+              const targetLat = oli.latitude ?? oli.lat;
+              const targetLng = oli.longitude ?? oli.lng;
+              
+              // If Postgres RPC reports exactly 0 meters but coordinates don't map, compute real client-side baseline distance
+              let distance = parseFloat(oli.distance_meters || '0');
+              if (distance === 0) {
+                distance = computeFallbackDistance(location.lat, location.lng, targetLat, targetLng);
+              }
+              
+              // Custom Catchy, Vibey & Mystery Localized Naming Engine Configuration
+              let stylizedName = oli.name;
+              if (!stylizedName || stylizedName.toLowerCase().includes('banyan') || stylizedName.toLowerCase().includes('aura') || stylizedName.toLowerCase().includes('relic') || stylizedName.toLowerCase().includes('crucible')) {
+                
+                // 1. Calculate if the user is in the Madurai region footprint (within ~18km radius check)
+                const distanceToMadurai = computeFallbackDistance(location.lat, location.lng, 9.9252, 78.1198);
+                const IS_IN_MADURAI = distanceToMadurai <= 18000;
+
+                // 2. Select the right pool of mystery names based on location context
+                const hubs = IS_IN_MADURAI 
+                  ? [
+                      "Simmakkal Neon Sector",
+                      "Goripalayam Grid Vault",
+                      "KK Nagar Cyber Sanctum",
+                      "Anna Nagar Aura Rift",
+                      "Teppakulam Energy Matrix",
+                      "Veli Street Signal Node",
+                      "Periyar Perimeter Hub",
+                      "Tallakulam Shadow Cache",
+                      "Mattuthavani Nexus Point"
+                    ]
+                  : [
+                      "Urban Neon Sector",
+                      "District Grid Vault",
+                      "Metro Cyber Sanctum",
+                      "Linear Aura Rift",
+                      "Terminal Energy Matrix",
+                      "Central Signal Node",
+                      "Perimeter Hub",
+                      "Shadow Cache Pocket",
+                      "Nexus Boundary Point"
+                    ];
+
+                const chosenHub = hubs[index % hubs.length];
+                stylizedName = `${chosenHub} #${100 + index}`;
+              }
+
+              return {
+                id: oli.id.toString(),
+                name: stylizedName,
+                lat: targetLat,
+                lng: targetLng,
+                emoji: oli.emoji || '✨',
+                rarity: oli.rarity || 'common',
+                description: oli.description || 'Secure active grid checkpoint mapping signal routes.',
+                isSurging: oli.rarity === 'legendary',
+                distanceMetres: distance,
+                distanceLabel: distance > 1000 
+                  ? `${(distance / 1000).toFixed(1)}km away` 
+                  : `${Math.round(distance)}m away`
+              };
+            });
+
+            setDbZones(mappedOlis);
+          }
+        } catch (err) {
+          console.error("Radar hook failed to fetch:", err);
+        } finally {
+          setDbLoading(false);
+        }
+      }
+    };
+
+    fetchSurroundingOlis();
+  }, [location?.lat, location?.lng, isDemoMode]);
+
   async function handleTraceAura(zone: EnrichedZone) {
     if (!location) return;
     try {
@@ -104,14 +242,29 @@ export default function MapScreen({
     }
   }
 
-  function handleCloseSheet() {
-    setSheetOpen(false);
+  function handleClearTrail() {
+    setIsAttuning(false);
     if (webViewRef.current) {
+      // 1. Clear any multi-point router lines
       webViewRef.current.postMessage(JSON.stringify({
         type: 'RENDER_TRAIL',
         coordinates: []
       }));
+
+      // 2. Clear the direct straight line marker path explicitly from the map
+      const clearLineJs = `
+        if (typeof map !== 'undefined' && window.currentTrail) {
+          map.removeLayer(window.currentTrail);
+          window.currentTrail = null;
+        }
+        true;
+      `;
+      webViewRef.current.injectJavaScript(clearLineJs);
     }
+  }
+
+  function handleCloseSheet() {
+    setSheetOpen(false);
   }
 
   const openZone = useCallback((zoneId: string) => {
@@ -146,7 +299,7 @@ export default function MapScreen({
 
   const unvisitedRealZones = sortedZones.filter(z => !collectedZoneIds.includes(z.id));
   const closestTarget = unvisitedRealZones[0] || sortedZones[0]; 
-  const isTargetInRange = location && closestTarget && canCollect(
+  const isTargetInRange = location && closestTarget && closestTarget.lat && closestTarget.lng && canCollect(
     location.lat, location.lng, closestTarget.lat, closestTarget.lng
   );
 
@@ -240,7 +393,6 @@ export default function MapScreen({
           if (payload.type === 'RENDER_TRAIL') {
             polylineLayerGroup.clearLayers();
             if (payload.coordinates && payload.coordinates.length > 0) {
-              // FIX: Handle both flat array [lat, lng] and object array structures smoothly
               var leafletCoords = payload.coordinates.map(function(pt) {
                 if (Array.isArray(pt)) return pt;
                 if (pt.latitude !== undefined) return [pt.latitude, pt.longitude];
@@ -289,6 +441,8 @@ export default function MapScreen({
             var absoluteClosestDistance = Infinity;
 
             payload.zones.forEach(function(zone) {
+              if(!zone.lat || !zone.lng) return; 
+              
               var dLat = zone.lat - uLat;
               var dLng = zone.lng - uLng;
               var approxDist = Math.sqrt(dLat*dLat + dLng*dLng);
@@ -375,8 +529,8 @@ export default function MapScreen({
         />
       </View>
 
-      <View style={[s.radarBar, isTargetInRange && !isDemoMode && s.radarBarActive]}>
-        <Text style={[s.radarPulseDot, isTargetInRange && !isDemoMode && s.radarPulseDotActive]}>●</Text>
+      <View style={[s.radarBar, (isTargetInRange && !isDemoMode) ? s.radarBarActive : undefined]}>
+        <Text style={[s.radarPulseDot, (isTargetInRange && !isDemoMode) ? s.radarPulseDotActive : undefined]}>●</Text>
         <Text style={s.radarText}>
           {isDemoMode ? (
             <Text style={{ color: Colors.gold }}>✦ Demo Engine active · Walk inside room to trace signals</Text>
@@ -390,8 +544,7 @@ export default function MapScreen({
             <Text style={{ color: Colors.fg }}>
               📍 Next Spot: <Text style={{ fontWeight: '600', color: Colors.gold }}>{closestTarget.name}</Text> is {closestTarget.distanceLabel}
             </Text>
-          )
-        }
+          )}
         </Text>
       </View>
 
@@ -420,6 +573,27 @@ export default function MapScreen({
           pointerEvents="none"
         />
 
+        {/* Persistent Attune Overlay HUD Banner */}
+        {isAttuning && (
+          <View style={s.attuneHUD} pointerEvents="box-none">
+            <View style={s.attuneCard}>
+              <View style={s.attuneTextGroup}>
+                <Text style={s.attuneIndicatorDot}>✦</Text>
+                <Text style={s.attuneHUDText} numberOfLines={1}>
+                  Attuning to <Text style={{ color: Colors.gold, fontWeight: '700' }}>{selectedZone?.name || 'Spot'}</Text>
+                </Text>
+              </View>
+              <TouchableOpacity 
+                style={s.attuneCloseBtn} 
+                activeOpacity={0.7} 
+                onPress={handleClearTrail}
+              >
+                <Text style={s.attuneCloseText}>× Close Guide</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
+
         {isDemoMode && (
           <ExploreButton
             state={exploration.state}
@@ -444,11 +618,8 @@ export default function MapScreen({
             ) : sortedZones.length === 0 ? (
               <Text style={s.emptyText}>Scanning coordinates... Walk further out to sync hubs.</Text>
             ) : (
-              sortedZones.map(zone => {
+              sortedZones.map((zone) => {
                 const isCollected = collectedZoneIds.includes(zone.id);
-                const inRange = location && canCollect(
-                  location.lat, location.lng, zone.lat, zone.lng
-                );
                 return (
                   <TouchableOpacity key={zone.id}
                     style={[s.zoneRow, isCollected && s.zoneRowDone]}
@@ -458,8 +629,7 @@ export default function MapScreen({
                       <Text style={s.zrName}>{zone.name}</Text>
                       <Text style={s.zrDist}>
                         {zone.distanceLabel}
-                        {isCollected ? ' · Visited ✓' :
-                         inRange ? ' · Walk here to unlock' : ' · Walk here to unlock'}
+                        {isCollected ? ' · Visited ✓' : ' · Walk here to unlock'}
                       </Text>
                     </View>
                     {isCollected && <Text style={s.checkIcon}>✓</Text>}
@@ -477,74 +647,59 @@ export default function MapScreen({
         </View>
       )}
 
-     <ZoneSheet
-  zone={selectedZone}
-  userLocation={location}
-  open={sheetOpen} 
-  // 1. Safe fallback: This stops TypeScript from complaining about string | undefined
-  isAlreadyCollected={collectedZoneIds.includes(selectedZone?.id || '')} 
-  
-  // 2. Simply close the sheet by passing false if you find your setter, or let it log for now
-  onClose={() => {
-    if (sheetOpen) { // Only update if it is currently open
-      setSheetOpen(false);
-    }
-  }}
+      <ZoneSheet
+        zone={selectedZone}
+        userLocation={location}
+        open={sheetOpen} 
+        isAlreadyCollected={selectedZone ? collectedZoneIds.includes(selectedZone.id) : false} 
+        onClose={handleCloseSheet}
+        onCollect={(zoneId) => {
+          if (location && selectedZone?.lat && selectedZone?.lng) {
+            const isPhysicallyHere = canCollect(location.lat, location.lng, selectedZone.lat, selectedZone.lng);
+            
+            if (isPhysicallyHere) {
+              console.log("🔒 Proximity match! Processing real collect transaction:", zoneId);
+              handleRealZoneCollected(zoneId);
+            } else {
+              console.warn("⚠️ Transaction Rejected: Out of bounds.");
+            }
+          }
+        }}
+        onProgressSync={(payload: ProgressPayload) => {
+          console.log("Progress synced:", payload);
+        }}
+        onTracePath={(targetZone) => {
+          if (targetZone?.lat && targetZone?.lng && webViewRef.current) {
+            setSheetOpen(false);
+            setIsAttuning(true); 
+            
+            const injectJs = `
+              if (typeof map !== 'undefined') {
+                var userLatLng = typeof userMarker !== 'undefined' ? userMarker.getLatLng() : map.getCenter();
+                var targetLatLng = [${targetZone.lat}, ${targetZone.lng}];
+                if (window.currentTrail) { map.removeLayer(window.currentTrail); }
+                
+                window.currentTrail = L.polyline([userLatLng, targetLatLng], {
+                  color: '#f0c040',
+                  weight: 4,
+                  opacity: 0.8,
+                  dashArray: '8, 12',
+                  className: 'aura-trail-pulse'
+                }).addTo(map);
+                
+                map.flyToBounds([userLatLng, targetLatLng], {
+                  padding: [60, 60],
+                  duration: 1.2,
+                  easeLinearity: 0.25
+                });
+              }
+              true;
+            `;
+            webViewRef.current.injectJavaScript(injectJs);
+          }
+        }}
+      />
 
-  // 3. Simple logging so your app compiles without needing an exact function name
-  onCollect={(zoneId) => {
-    console.log("Collecting zone ID:", zoneId);
-  }}
-  
-  onProgressSync={(payload: ProgressPayload) => {
-    console.log("Progress synced:", payload);
-  }}
-
-  // 4. FIXED FOR IMAGE_AD8FA9.PNG: Access flat coordinate properties directly
- onTracePath={(targetZone) => {
-  if (targetZone?.lat && targetZone?.lng && webViewRef.current) {
-    setSheetOpen(false);
-    
-    // Inject JS that draws a fast connecting polyline and smoothly glides the camera
-    const injectJs = `
-      if (typeof map !== 'undefined') {
-        // 1. Get current user location marker if it exists on your map script
-        var userLatLng = typeof userMarker !== 'undefined' ? userMarker.getLatLng() : map.getCenter();
-        var targetLatLng = [${targetZone.lat}, ${targetZone.lng}];
-        
-        // 2. Remove any old trace lines if they exist
-        if (window.currentTrail) { map.removeLayer(window.currentTrail); }
-        
-        // 3. Draw a glowing "Aura Trail" line connecting the points
-        window.currentTrail = L.polyline([userLatLng, targetLatLng], {
-          color: '#f0c040',
-          weight: 4,
-          opacity: 0.7,
-          dashArray: '10, 10',
-          className: 'aura-trail-pulse'
-        }).addTo(map);
-        
-        // 4. Smoothly fly to include the path instead of a random jarring zoom
-        map.flyToBounds([userLatLng, targetLatLng], {
-          padding: [50, 50],
-          duration: 1.5,
-          easeLinearity: 0.25
-        });
-        
-        // 5. Optional: Automatically clear the trail line after 4 seconds
-        setTimeout(function() {
-          if (window.currentTrail) { map.removeLayer(window.currentTrail); }
-        }, 4000);
-      }
-      true;
-    `;
-    
-    webViewRef.current.injectJavaScript(injectJs);
-  } else {
-    console.log("Cannot attune trail: Missing webViewRef or location data", targetZone);
-  }
-}}
-/>
       <SurgeModal
         zone={surgingZone}
         open={surgeOpen}
@@ -603,4 +758,62 @@ const s = StyleSheet.create({
   emptyText: { color: Colors.fg3, fontSize: FontSize.sm, textAlign: 'center', marginTop: 20 },
   demoPromptContainer: { flex: 1, padding: Spacing.lg, justifyContent: 'center', alignItems: 'center' },
   demoPromptText: { color: Colors.fg2, fontSize: FontSize.sm, textAlign: 'center', lineHeight: 20, fontStyle: 'italic' },
+  
+  attuneHUD: {
+    position: 'absolute',
+    bottom: 20,
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+    zIndex: 99,
+    paddingHorizontal: Spacing.md,
+  },
+  attuneCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: 'rgba(14, 14, 26, 0.94)',
+    borderWidth: 1,
+    borderColor: 'rgba(240, 192, 64, 0.35)',
+    borderRadius: Radius.full,
+    paddingVertical: 8,
+    paddingLeft: 14,
+    paddingRight: 8,
+    width: '100%',
+    maxWidth: 340,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.35,
+    shadowRadius: 5,
+    elevation: 6,
+  },
+  attuneTextGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flex: 1,
+  },
+  attuneIndicatorDot: {
+    fontSize: 11,
+    color: Colors.gold,
+  },
+  attuneHUDText: {
+    fontSize: 12,
+    color: Colors.fg,
+    flex: 1,
+  },
+  attuneCloseBtn: {
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    paddingVertical: 5,
+    paddingHorizontal: 12,
+    borderRadius: Radius.full,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.12)',
+    marginLeft: 8,
+  },
+  attuneCloseText: {
+    fontSize: 11,
+    color: Colors.fg2,
+    fontWeight: '600',
+  },
 });

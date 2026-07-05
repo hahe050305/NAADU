@@ -22,97 +22,99 @@ export interface Zone {
 export const MADURAI_ZONES: Zone[] = [
   {
     id: 'sundharam_park',
-    name: 'Sundharam Park',
-    tamilName: 'சுந்தரம் பார்க்',
+    name: 'Green Haven Sector',
+    tamilName: 'பசுமை பூங்கா மண்டலம்',
     emoji: '🌳',
     lat: 9.9195,
     lng: 78.1212,
     radiusMeters: 200,
     rarity: 'common',
-    auraName: 'Sundharam Aura',
-    description: 'Evening walkers gather here daily. The air here carries calm.',
+    auraName: 'Bio-Pulse Aura',
+    description: 'A serene regional eco-pocket. The surrounding atmosphere carries a calm, refreshing energy pulse.',
     whispers: [
-      'Evening walks heal everything.',
-      'Saw a kingfisher today.',
-      'Best park in Madurai.',
+      'Fresh air heals everything.',
+      'Hidden pathways conceal ancient frequencies.',
+      'Best natural recharge point in the sector.',
     ],
   },
   {
     id: 'meenakshi_temple',
-    name: 'Meenakshi Amman Temple',
-    tamilName: 'மீனாட்சி அம்மன் கோவில்',
+    name: 'Ancient Core Sanctum',
+    tamilName: 'பண்டைய ஆற்றல் மையம்',
     emoji: '🛕',
     lat: 9.9195,
     lng: 78.1193,
     radiusMeters: 300,
     rarity: 'legendary',
-    auraName: 'Divine Aura',
-    description: 'Ancient energy radiates from the gopuram. Legendary aura — extremely rare.',
+    auraName: 'Cosmic Origin Aura',
+    description: 'A towering historic epicenter radiating monumental structural waves. Legendary classification — extremely rare.',
     whispers: [
-      'Thousands of years of prayers in these stones.',
-      'The tower glows at sunset.',
+      'Thousands of years of footprints layered in these stone grids.',
+      'The spire peaks glow brilliantly at sunset.',
     ],
   },
   {
     id: 'vandiyur_teppakulam',
-    name: 'Vandiyur Mariamman Teppakulam',
-    tamilName: 'வண்டியூர் மரியம்மன் தெப்பக்குளம்',
+    name: 'Neon Aqua Matrix',
+    tamilName: 'நீர்நிலை மேட்ரிக்ஸ்',
     emoji: '🌊',
     lat: 9.9099,
     lng: 78.1281,
     radiusMeters: 250,
     rarity: 'rare',
-    auraName: 'Water Aura',
-    description: 'One of the largest temple tanks in India. Water energy flows here.',
+    auraName: 'Hydro-Flow Aura',
+    description: 'A massive historic basin layout. Fluid water energy streams and multi-directional frequencies converge here.',
     whispers: [
-      'The tank reflects the whole sky.',
-      'Early morning mist is magical here.',
+      'The basin surface mirrors the skyward grid perfect.',
+      'Early morning atmospheric mist here is pure magic.',
     ],
   },
   {
     id: 'vishal_de_mall',
-    name: 'Vishal De Mall',
-    tamilName: 'விஷால் டி மால்',
+    name: 'Urban Nexus Hub',
+    tamilName: 'நகர நெக்ஸஸ் மையம்',
     emoji: '🏬',
     lat: 9.9344,
     lng: 78.1198,
     radiusMeters: 150,
     rarity: 'rare',
-    auraName: 'Urban Aura',
-    description: 'The pulse of modern Madurai. Urban energy concentrated here.',
+    auraName: 'Cyber Kinetic Aura',
+    description: 'The high-velocity pulse of a modern gathering zone. High density human kinetic energy concentrates here.',
     whispers: [
-      'Always buzzing on weekends.',
-      'Great place to people-watch.',
+      'Always buzzing with heavy local traffic lines on weekends.',
+      'Great sector to sit back and trace roaming player data paths.',
     ],
   },
   {
     id: 'gandhi_museum',
-    name: 'Gandhi Museum',
-    tamilName: 'காந்தி அருங்காட்சியகம்',
+    name: 'Chronos Lore Vault',
+    tamilName: 'வரலாற்று அறிவு பெட்டகம்',
     emoji: '🏛️',
     lat: 9.9281,
     lng: 78.1198,
     radiusMeters: 150,
     rarity: 'common',
-    auraName: 'Scholar Aura',
-    description: 'History lives in these walls. Knowledge aura rests quietly here.',
+    auraName: 'Scholar Codex Aura',
+    description: 'A quiet repository keeping local cultural timelines. Deep archival knowledge lines rest quietly inside these gates.',
     whispers: [
-      'History should never be forgotten.',
-      'Peaceful and undervisited.',
+      'Timeline history must be guarded and never forgotten.',
+      'Peaceful, undisturbed, and excellent for localized scanning.',
     ],
   },
   {
     id: 'madurai_airport_road',
-    name: 'Goripalayam',
-    tamilName: 'கோரிபாளையம்',
+    name: 'Central Crossroads Ridge',
+    tamilName: 'மத்திய சந்திப்பு பாதை',
     emoji: '🌆',
     lat: 9.9259,
     lng: 78.1097,
     radiusMeters: 200,
     rarity: 'common',
-    auraName: 'Crossroads Aura',
-    description: 'The city converges here. High foot-traffic, raw urban energy.',
-    whispers: [],
+    auraName: 'Interstellar Transit Aura',
+    description: 'A busy transit hub where the city sectors merge. High passenger density and raw moving city energy.',
+    whispers: [
+      'Transit channels are heavily loaded here.',
+    ],
   },
 ];
 
@@ -158,4 +160,34 @@ export function canCollect(
   zoneLat: number, zoneLng: number
 ): boolean {
   return getDistanceMetres(userLat, userLng, zoneLat, zoneLng) <= COLLECT_RADIUS_METRES;
+}
+
+/**
+ * SMART REGIONAL LOCALIZER (Dynamic UX Helper)
+ * Call this function anywhere in your UI screens (like MapScreen or CollectionScreen) 
+ * to instantly blend the names to match the user's current city footprint context!
+ */
+export function getLocalizedZoneName(zone: Zone, userLat?: number, userLng?: number): string {
+  if (!userLat || !userLng) return zone.name;
+
+  // Check if the user is inside or immediately around the Madurai boundary coordinates
+  const distanceToMaduraiCenter = getDistanceMetres(userLat, userLng, 9.9252, 78.1198);
+  const IS_IN_MADURAI = distanceToMaduraiCenter <= 18000; // 18km coverage check
+
+  if (IS_IN_MADURAI) {
+    // Return custom, exciting localized mystery tags tailored for Madurai users
+    switch (zone.id) {
+      case 'sundharam_park':      return 'Sundharam Eco-Pocket';
+      case 'meenakshi_temple':    return 'Meenakshi Boundary Sanctum';
+      case 'vandiyur_teppakulam':  return 'Teppakulam Neon Waterway';
+      case 'vishal_de_mall':      return 'Chokkikulam Tech Corridor';
+      case 'gandhi_museum':       return 'Tamukkam Codex Vault';
+      case 'madurai_airport_road': return 'Goripalayam Traffic Matrix';
+      default:                    return zone.name;
+    }
+  }
+
+  // Fallback for Chennai (Egmore, Adyar), Coimbatore, etc. 
+  // Keeps the cool gaming vibe completely generic and accurate to their physical area!
+  return zone.name;
 }

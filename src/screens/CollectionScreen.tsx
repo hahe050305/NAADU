@@ -1,9 +1,11 @@
 // screens/CollectionScreen.tsx
-import React from 'react';
-import { View, Text, StyleSheet, ScrollView, Dimensions } from 'react-native';
+import React, { useState, useEffect } from 'react';
+import { View, Text, StyleSheet, ScrollView, Dimensions, ActivityIndicator, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Colors, FontSize, Spacing, Radius } from '../constants/theme';
 import { MADURAI_ZONES } from '../constants/zones';
+import { supabase } from '../services/ExplorationService';
+import * as Application from 'expo-application';
 
 const { width: SW } = Dimensions.get('window');
 const CARD_WIDTH = (SW - 48) / 2;
@@ -14,18 +16,55 @@ const RARITY_COLORS = {
   legendary: { text: Colors.gold, bg: '#f0c04015' },
 };
 
-interface Props {
-  collectedZoneIds?: string[];
-  activeZones?: any[];
-}
+export default function CollectionScreen() {
+  const [collectedZoneIds, setCollectedZoneIds] = useState<string[]>([]);
+  const [loading, setLoading] = useState(true);
 
-export default function CollectionScreen({ 
-  collectedZoneIds = [],
-  activeZones = MADURAI_ZONES 
-}: Props) {
-  const collected = activeZones.filter(z => collectedZoneIds.includes(z.id));
-  const locked    = activeZones.filter(z => !collectedZoneIds.includes(z.id));
+  useEffect(() => {
+    async function loadCollectedZones() {
+      try {
+        // Resolve platform signature safely
+        const deviceId = Platform.OS === 'android' 
+          ? await Application.getAndroidId() 
+          : await Application.getIosIdForVendorAsync();
+
+        if (!deviceId) return;
+
+        // Fetch your verified profile tracking information
+        const { data, error } = await supabase
+          .from('user_profiles')
+          .select('collected_zone_ids') // Ensure this matches your Supabase array column name!
+          .eq('device_id', deviceId)
+          .single();
+
+        if (data && data.collected_zone_ids) {
+          setCollectedZoneIds(data.collected_zone_ids);
+        }
+      } catch (err) {
+        console.error("Failed to sync Grid Mapping server records:", err);
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    loadCollectedZones();
+  }, []);
+
+  // Filter lists dynamically based on real database entries
+  const collected = MADURAI_ZONES.filter(z => collectedZoneIds.includes(z.id));
+  const locked    = MADURAI_ZONES.filter(z => !collectedZoneIds.includes(z.id));
   const total     = collected.length;
+
+  if (loading) {
+    return (
+      <SafeAreaView style={[s.safe, { justifyContent: 'center', alignItems: 'center' }]}>
+        <ActivityIndicator color={Colors.gold} size="large" />
+        <Text style={{ color: Colors.fg2, marginTop: 12, fontSize: FontSize.sm }}>
+          Connecting to grid mapping server...
+        </Text>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={s.safe}>
@@ -50,7 +89,6 @@ export default function CollectionScreen({
           <Text style={s.statLbl}>Rare</Text>
         </View>
         <View style={s.statCard}>
-          {/* SYNCED: Layout now correctly targets Colors.gold for Legendary status indicators */}
           <Text style={[s.statVal, { color: Colors.gold }]}>
             {collected.filter(z => z.rarity === 'legendary').length}
           </Text>
@@ -69,7 +107,7 @@ export default function CollectionScreen({
             </Text>
             
             <View style={s.hintZones}>
-              {activeZones.slice(0, 3).map(z => (
+              {MADURAI_ZONES.slice(0, 3).map(z => (
                 <View key={z.id} style={s.hintZone}>
                   <Text style={s.hintEmoji}>{z.emoji || "📍"}</Text>
                   <Text style={s.hintName}>{z.name}</Text>
@@ -93,7 +131,6 @@ export default function CollectionScreen({
                       </Text>
                     </View>
                     <Text style={s.cardEmoji}>{zone.emoji || "📍"}</Text>
-                    {/* SYNCED: Text displays match standard naming protocols across views */}
                     <Text style={s.cardName}>{zone.name || 'Unknown Zone'}</Text>
                     <Text style={s.cardPlace}>{zone.auraName || 'Aura Source'}</Text>
                     <Text style={s.cardStatus}>✦ Collected</Text>

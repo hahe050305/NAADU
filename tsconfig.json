@@ -1,6 +1,8 @@
 {
   "extends": "expo/tsconfig.base",
   "compilerOptions": {
-    "strict": true
+    "strict": true,
+    // HIGHLIGHT: Add this exact line to instantly clear the node_modules errors!
+    "skipLibCheck": true
   }
 }
