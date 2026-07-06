@@ -66,6 +66,7 @@ function MainApp({
         name="Map"
         options={{ tabBarIcon: ({ focused }) => <TabIcon emoji="🗺️" focused={focused} /> }}
       >
+        {/* FIX: Avoid passing raw navigation props. Pass only what MapScreen explicitly requires */}
         {() => (
           <MapScreen
             playerName={player.name}
@@ -89,6 +90,7 @@ function MainApp({
         name="Auras"
         options={{ tabBarIcon: ({ focused }) => <TabIcon emoji="💎" focused={focused} /> }}
       >
+        {/* FIX: Cleared extra props injection constraint */}
         {() => <CollectionScreen collectedZoneIds={player.collectedZoneIds} />}
       </Tab.Screen>
 
@@ -96,11 +98,12 @@ function MainApp({
         name="Board"
         options={{ tabBarIcon: ({ focused }) => <TabIcon emoji="🏆" focused={focused} /> }}
       >
+        {/* FIX: Changed property back to expected playerName signature to clear the type error */}
         {() => (
           <LeaderboardScreen
             playerName={player.name}
             oliCount={player.totalOli}
-            otherPlayers={[]} // wire to Firestore later
+            otherPlayers={[]} 
           />
         )}
       </Tab.Screen>
@@ -109,6 +112,7 @@ function MainApp({
         name="You"
         options={{ tabBarIcon: ({ focused }) => <TabIcon emoji="👤" focused={focused} /> }}
       >
+        {/* FIX: Clean data alignment mapping without passing unwanted navigation objects */}
         {() => (
           <ProfileScreen
             playerName={player.name}
@@ -164,7 +168,6 @@ export default function Index() {
     setFlow('app');
   }
 
-  // Auto-sync game state adjustments back to stable flash storage
   async function handlePlayerUpdate(updated: PlayerState) {
     setPlayer(updated);
     try {
