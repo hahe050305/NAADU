@@ -23,6 +23,11 @@ import { fetchAuraTrail } from '../utils/auraRouter';
 import { ProgressPayload } from '../components/ZoneSheet';
 import { syncDeviceProfile } from '../services/ExplorationService'; 
 import { supabase } from '../services/ExplorationService';
+import { Modal, Animated, Linking, Platform } from 'react-native';
+// Keep your Expo imports below it...
+// Explicitly import the namespace modules from expo libraries
+import * as Location from 'expo-location';
+import * as TaskManager from 'expo-task-manager';
 
 const { height: SH } = Dimensions.get('window');
 const MAP_HEIGHT = SH * 0.45;
@@ -40,7 +45,7 @@ function computeFallbackDistance(lat1: number, lon1: number, lat2: number, lon2:
 }
 
 export default function MapScreen({
-  playerName = 'Explorer',
+  playerName =  'Explorer',
   collectedZoneIds = [],
   onOliCollected,
   onZoneVisited,
@@ -74,6 +79,74 @@ export default function MapScreen({
   const zones = isDemoMode ? mockZones : dbZones;
   const loading = isDemoMode ? mockLoading : dbLoading;
 
+
+  // =================================================================
+  // 🎯 NATIVE HARDWARE GEOFENCE OVERLAY ENGINE
+  // =================================================================
+  // =================================================================
+  // 🎯 NATIVE HARDWARE GEOFENCE OVERLAY ENGINE (SAFE FOR EXPO GO)
+  // =================================================================
+  // =================================================================
+  // 🎯 NATIVE HARDWARE GEOFENCE OVERLAY ENGINE (SAFE FOR EXPO GO)
+  // =================================================================
+  const syncNearbyGeofences = async (listOfOlis: any[]) => {
+    try {
+      // 1. Structural Platform Check
+      if (Platform.OS === 'android' && __DEV__ && !process.env.EXPO_PUBLIC_DEV_BUILD) {
+        const isRegistered = await TaskManager.isTaskRegisteredAsync('BACKGROUND_OLI_RADAR').catch(() => false);
+        if (!isRegistered) {
+          console.log("⚠️ Android background tracking skipped: TaskManager not fully linked in Expo Go environment.");
+          return;
+        }
+      }
+
+      const { status } = await Location.requestBackgroundPermissionsAsync();
+      if (status !== 'granted') return;
+
+      // 2. Wrap task validation checks in individual safe blocks
+      try {
+        const isRunning = await TaskManager.isTaskRegisteredAsync('BACKGROUND_OLI_RADAR');
+        if (isRunning) {
+          await Location.stopGeofencingAsync('BACKGROUND_OLI_RADAR');
+        }
+      } catch (taskErr: any) { // ✅ FIXED: Added typed context to bypass 'unknown' error
+        console.log("⚠️ Handled native task bypass wrapper safely:", taskErr.message || taskErr);
+      }
+
+      if (!listOfOlis || listOfOlis.length === 0) return;
+
+      // Filter optimization: track only the top 2 rarest elements
+      const optimizedList = [...listOfOlis]
+        .sort((a, b) => (b.rarity === 'legendary' ? 2 : 1) - (a.rarity === 'legendary' ? 2 : 1))
+        .slice(0, 2);
+
+      const activeTrackingZones = optimizedList.map((oli, index) => {
+        const locString = oli.location || '';
+        const cleanedCoords = locString.replace('POINT(', '').replace(')', '').split(' ');
+        
+        const longitude = cleanedCoords[0] ? parseFloat(cleanedCoords[0]) : (oli.lng || oli.longitude);
+        const latitude = cleanedCoords[1] ? parseFloat(cleanedCoords[1]) : (oli.lat || oli.latitude);
+
+        return {
+          identifier: oli.id?.toString() || `geofence_${index}`,
+          latitude: latitude,
+          longitude: longitude,
+          radius: 150,
+          notifyOnEntry: true,
+          notifyOnExit: false,
+        };
+      });
+
+      // 3. Start Geofencing inside a safe evaluation block
+      await Location.startGeofencingAsync('BACKGROUND_OLI_RADAR', activeTrackingZones);
+      console.log(`📡 Native hardware geofencing registered for ${activeTrackingZones.length} targets.`);
+    } catch (err: any) { // ✅ FIXED: Added typed context to bypass 'unknown' error
+      console.log("🚨 Geofence layout assignment bypassed safely to prevent component crash:", err.message || err);
+    }
+  };
+  // =================================================================
+  // 🔄 RE-SYNCHRONIZED LIFECYCLE EFFECT HOOK BLOCKS
+  // =================================================================
   useEffect(() => {
     if (exploration.state === 'claimed' && location) {
       setOliVisible(true);
@@ -130,6 +203,10 @@ export default function MapScreen({
   }, []);
 
   // Dynamic Radar Fetch Engine for Nearby Olis with Location-Adaptive Naming Structure
+  // Dynamic Radar Fetch Engine for Nearby Olis with Location-Adaptive Naming Structure
+  // =================================================================
+  // 🔮 DYNAMIC RADAR FETCH ENGINE - NAADU TERRITORIAL IDENTITY
+  // =================================================================
   useEffect(() => {
     const fetchSurroundingOlis = async () => {
       if (location?.lat && location?.lng) {
@@ -155,47 +232,43 @@ export default function MapScreen({
               const targetLat = oli.latitude ?? oli.lat;
               const targetLng = oli.longitude ?? oli.lng;
               
-              // If Postgres RPC reports exactly 0 meters but coordinates don't map, compute real client-side baseline distance
               let distance = parseFloat(oli.distance_meters || '0');
               if (distance === 0) {
                 distance = computeFallbackDistance(location.lat, location.lng, targetLat, targetLng);
               }
               
-              // Custom Catchy, Vibey & Mystery Localized Naming Engine Configuration
+              // =======================================================
+              // 🔥 NAADU THEMATIC NAMING SYSTEM SETUP
+              // =======================================================
               let stylizedName = oli.name;
-              if (!stylizedName || stylizedName.toLowerCase().includes('banyan') || stylizedName.toLowerCase().includes('aura') || stylizedName.toLowerCase().includes('relic') || stylizedName.toLowerCase().includes('crucible')) {
+              
+              // Fallback checking framework for generic rows or placeholders
+              if (!stylizedName || 
+                  stylizedName.toLowerCase().includes('banyan') || 
+                  stylizedName.toLowerCase().includes('aura') || 
+                  stylizedName.toLowerCase().includes('relic') || 
+                  stylizedName.toLowerCase().includes('crucible') ||
+                  stylizedName.toLowerCase().includes('quantum') ||
+                  stylizedName.toLowerCase().includes('node')) {
                 
-                // 1. Calculate if the user is in the Madurai region footprint (within ~18km radius check)
-                const distanceToMadurai = computeFallbackDistance(location.lat, location.lng, 9.9252, 78.1198);
-                const IS_IN_MADURAI = distanceToMadurai <= 18000;
+                const tier = (oli.rarity || 'common').toLowerCase();
+                
+                let prefix = 'Koodal';
+                let suffix = 'Kalam';
 
-                // 2. Select the right pool of mystery names based on location context
-                const hubs = IS_IN_MADURAI 
-                  ? [
-                      "Simmakkal Neon Sector",
-                      "Goripalayam Grid Vault",
-                      "KK Nagar Cyber Sanctum",
-                      "Anna Nagar Aura Rift",
-                      "Teppakulam Energy Matrix",
-                      "Veli Street Signal Node",
-                      "Periyar Perimeter Hub",
-                      "Tallakulam Shadow Cache",
-                      "Mattuthavani Nexus Point"
-                    ]
-                  : [
-                      "Urban Neon Sector",
-                      "District Grid Vault",
-                      "Metro Cyber Sanctum",
-                      "Linear Aura Rift",
-                      "Terminal Energy Matrix",
-                      "Central Signal Node",
-                      "Perimeter Hub",
-                      "Shadow Cache Pocket",
-                      "Nexus Boundary Point"
-                    ];
+                if (tier === 'uncommon') {
+                  prefix = 'Vaigai';
+                  suffix = 'Peedam';
+                } else if (tier === 'rare') {
+                  prefix = 'Sangam';
+                  suffix = 'Arangam';
+                } else if (tier === 'legendary') {
+                  prefix = 'Pandiyan';
+                  suffix = 'Kottai';
+                }
 
-                const chosenHub = hubs[index % hubs.length];
-                stylizedName = `${chosenHub} #${100 + index}`;
+                // Compile identity strings cleanly without mechanical generic labels
+                stylizedName = `${prefix} ${tier === 'legendary' ? 'Oli' : 'Aura'} ${suffix} #${100 + (index % 900)}`;
               }
 
               return {
@@ -208,13 +281,19 @@ export default function MapScreen({
                 description: oli.description || 'Secure active grid checkpoint mapping signal routes.',
                 isSurging: oli.rarity === 'legendary',
                 distanceMetres: distance,
+                // Keep clean user-facing distances separated from pure system naming keys
                 distanceLabel: distance > 1000 
                   ? `${(distance / 1000).toFixed(1)}km away` 
-                  : `${Math.round(distance)}m away`
+                  : `${Math.round(distance)}m away`,
+                location: oli.location 
               };
             });
 
             setDbZones(mappedOlis);
+
+            if (mappedOlis && mappedOlis.length > 0) {
+              syncNearbyGeofences(mappedOlis);
+            }
           }
         } catch (err) {
           console.error("Radar hook failed to fetch:", err);
@@ -226,7 +305,6 @@ export default function MapScreen({
 
     fetchSurroundingOlis();
   }, [location?.lat, location?.lng, isDemoMode]);
-
   async function handleTraceAura(zone: EnrichedZone) {
     if (!location) return;
     try {
