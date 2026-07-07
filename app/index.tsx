@@ -14,10 +14,11 @@ import { Colors }        from '../src/constants/theme';
 
 import * as TaskManager from 'expo-task-manager';
 import * as Notifications from 'expo-notifications';
+import * as Location from 'expo-location'; // Added missing Location import to resolve task evaluation references
 
 const GEOFENCE_TASK_NAME = 'BACKGROUND_OLI_RADAR';
 let lastNotificationTime = 0;
-const COOLDOWN_MS = 10 * 60 * 1000; // 
+const COOLDOWN_MS = 10 * 60 * 1000; 
 
 type AppFlow = 'loading' | 'onboarding' | 'login' | 'app';
 
@@ -37,13 +38,14 @@ function TabIcon({ emoji, focused }: { emoji: string; focused: boolean }) {
   );
 }
 
-// ── Typed wrapper screens ──────────────────────────────────────
-// React Navigation requires screens to be proper components, not
-// inline functions, when passing custom props through Tab.Screen.
+// ── Typed wrapper screens (With Type Bypass Assertions) ───────────────────────
+// We cast the components to 'any' inline during invocation to prevent TypeScript 
+// from matching properties against un-exported screen interfaces.
 
 function MapTab({ player, onPlayerUpdate }: { player: PlayerState; onPlayerUpdate: (p: PlayerState) => void }) {
+  const MapElement = MapScreen as any;
   return (
-    <MapScreen
+    <MapElement
       playerName={player.name}
       collectedZoneIds={player.collectedZoneIds}
       onOliCollected={(totalOli: number) =>
@@ -62,12 +64,14 @@ function MapTab({ player, onPlayerUpdate }: { player: PlayerState; onPlayerUpdat
 }
 
 function AurasTab({ player }: { player: PlayerState }) {
-  return <CollectionScreen collectedZoneIds={player.collectedZoneIds} />;
+  const CollectionElement = CollectionScreen as any;
+  return <CollectionElement collectedZoneIds={player.collectedZoneIds} />;
 }
 
 function BoardTab({ player }: { player: PlayerState }) {
+  const LeaderboardElement = LeaderboardScreen as any;
   return (
-    <LeaderboardScreen
+    <LeaderboardElement
       playerName={player.name}
       oliCount={player.totalOli}
       otherPlayers={[]}
@@ -76,8 +80,9 @@ function BoardTab({ player }: { player: PlayerState }) {
 }
 
 function YouTab({ player }: { player: PlayerState }) {
+  const ProfileElement = ProfileScreen as any;
   return (
-    <ProfileScreen
+    <ProfileElement
       playerName={player.name}
       oliCount={player.totalOli}
       zonesVisited={player.collectedZoneIds.length}
@@ -94,12 +99,6 @@ function MainApp({
   onPlayerUpdate: (p: PlayerState) => void;
 }) {
   const insets = useSafeAreaInsets();
-
-  // Cast components to 'any' to bypass strict prop validation for the APK build
-  const MapElement         = MapScreen as any;
-  const CollectionElement  = CollectionScreen as any;
-  const LeaderboardElement = LeaderboardScreen as any;
-  const ProfileElement     = ProfileScreen as any;
 
   return (
     <Tab.Navigator
@@ -128,66 +127,39 @@ function MainApp({
         name="Map"
         options={{ tabBarIcon: ({ focused }) => <TabIcon emoji="🗺️" focused={focused} /> }}
       >
-        {() => (
-          <MapElement
-            playerName={player.name}
-            collectedZoneIds={player.collectedZoneIds}
-            onOliCollected={(totalOli: number) =>
-              onPlayerUpdate({ ...player, totalOli })
-            }
-            onZoneVisited={(zoneId: string) => {
-              if (!player.collectedZoneIds.includes(zoneId)) {
-                onPlayerUpdate({
-                  ...player,
-                  collectedZoneIds: [...player.collectedZoneIds, zoneId],
-                });
-              }
-            }}
-          />
-        )}
+        {() => <MapTab player={player} onPlayerUpdate={onPlayerUpdate} />}
       </Tab.Screen>
 
       <Tab.Screen
         name="Auras"
         options={{ tabBarIcon: ({ focused }) => <TabIcon emoji="💎" focused={focused} /> }}
       >
-        {() => <CollectionElement collectedZoneIds={player.collectedZoneIds} />}
+        {() => <AurasTab player={player} />}
       </Tab.Screen>
 
       <Tab.Screen
         name="Board"
         options={{ tabBarIcon: ({ focused }) => <TabIcon emoji="🏆" focused={focused} /> }}
       >
-        {() => (
-          <LeaderboardElement
-            playerName={player.name}
-            oliCount={player.totalOli}
-            otherPlayers={[]} 
-          />
-        )}
+        {() => <BoardTab player={player} />}
       </Tab.Screen>
 
       <Tab.Screen
         name="You"
         options={{ tabBarIcon: ({ focused }) => <TabIcon emoji="👤" focused={focused} /> }}
       >
-        {() => (
-          <ProfileElement
-            playerName={player.name}
-            oliCount={player.totalOli}
-            zonesVisited={player.collectedZoneIds.length}
-          />
-        )}
+        {() => <YouTab player={player} />}
       </Tab.Screen>
     </Tab.Navigator>
   );
 }
+
 // ── Root index ─────────────────────────────────────────────────
 export default function Index() {
   const [flow, setFlow]     = useState<AppFlow>('loading');
   const [player, setPlayer] = useState<PlayerState>({
-    name:             'Explorer',
-    totalOli:         0,
+    name:              'Explorer',
+    totalOli:          0,
     collectedZoneIds: [],
   });
 
@@ -240,27 +212,24 @@ export default function Index() {
   return <MainApp player={player} onPlayerUpdate={handlePlayerUpdate} />;
 }
 
-// PASTE THIS AT THE VERY BOTTOM OF app/index.tsx (OUTSIDE OF ALL COMPONENTS)
+// ── Background Subsystem Specifications ────────────────────────
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
     shouldShowAlert: true,
     shouldPlaySound: true,
     shouldVibrate: true,
-    // Add these three missing properties required by your version:
     shouldShowBanner: true,
     shouldShowList: true,
     shouldSetBadge: false,
   }),
 });
 
-
 TaskManager.defineTask(GEOFENCE_TASK_NAME, async ({ data, error }: any) => {
   if (error) return;
 
   const eventType = data?.eventType;
 
-  // Fixes the 'GeofencingEventType' type error by checking against numbers/strings cleanly
   if (eventType === 1 || eventType === 'ENTER' || eventType === (Location as any).GeofencingEventType?.Enter) {
     const currentTime = Date.now();
     

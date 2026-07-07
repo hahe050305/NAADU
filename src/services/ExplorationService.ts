@@ -57,8 +57,8 @@ export const spawnOlisOnTheFly = async (lat: number, lng: number, count = 10) =>
     while (validSpawnsCount < count && attempts < maxAttempts) {
       attempts++;
       
-      const dy = (Math.random() * 2 - 1) * 150; // 150 meters max radius
-      const dx = (Math.random() * 2 - 1) * 150;
+      const dy = (Math.random() * 2 - 1) * 250; // 🛠️ Slightly widened to 250m to guarantee street hits around your home
+      const dx = (Math.random() * 2 - 1) * 250;
       
       const targetLat = lat + (dy / r_earth) * (180 / Math.PI);
       const targetLng = lng + (dx / r_earth) * (180 / Math.PI) / Math.cos(lat * Math.PI / 180);
@@ -78,7 +78,7 @@ export const spawnOlisOnTheFly = async (lat: number, lng: number, count = 10) =>
           if (place.street || place.name) {
             const parsedName = (place.street || place.name || '').toLowerCase();
             
-            // Rejection filter for rivers/water bodies
+            // Rejection filter for water bodies
             if (!parsedName.includes('river') && !parsedName.includes('vaigai')) {
               realLocationName = place.street || place.name || '';
               isValidSurface = true;
@@ -94,17 +94,22 @@ export const spawnOlisOnTheFly = async (lat: number, lng: number, count = 10) =>
       const archetype = auras[Math.floor(Math.random() * auras.length)];
       const title = designations[Math.floor(Math.random() * designations.length)];
 
+      // 🌟 FIXED: Seeds BOTH the old legacy geography column AND your updated version 2 layout columns!
       bulkInserts.push({
-        name: `${realLocationName} ${archetype.name} ${title}`,
+        name: `${archetype.name} ${title}`,
+        street_name: realLocationName, // 📍 Populates your brand new column perfectly
         aura_name: `${archetype.name} Aura`,
         emoji: archetype.emoji,
         rarity: archetype.rarity,
         description: archetype.desc,
-        location: `POINT(${targetLng} ${targetLat})` 
+        location: `POINT(${targetLng} ${targetLat})`,
+        location_point: `POINT(${targetLng} ${targetLat})` // ⚡ Feeds your spatial index
       });
 
       validSpawnsCount++;
     }
+
+    if (bulkInserts.length === 0) return [];
 
     const { data, error } = await supabase.from('olis').insert(bulkInserts).select();
     if (error) throw error;
@@ -115,18 +120,19 @@ export const spawnOlisOnTheFly = async (lat: number, lng: number, count = 10) =>
   }
 };
 
-export const runProximityRadar = async (lat: number, lng: number, radiusInMeters = 500) => {
+// 🌟 UPDATED: Uses your fast PostGIS V2 function to pull the new dataset structures
+export const runProximityRadar = async (lat: number, lng: number, radiusInMeters = 1500) => {
   try {
-    const { data, error } = await supabase.rpc('get_nearby_olis', {
+    const { data, error } = await supabase.rpc('get_nearby_olis_v2', {
       user_lat: lat,
-      user_long: lng,
+      user_lng: lng,
       radius_meters: radiusInMeters
     });
 
     if (error) throw error;
     return data || [];
   } catch (err) {
-    console.error('Radar sweep failed to fetch data:', err);
+    console.error('Radar V2 sweep failed to fetch data:', err);
     return [];
   }
 };

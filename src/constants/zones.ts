@@ -6,7 +6,7 @@ export type RarityTier = 'common' | 'rare' | 'legendary';
 export interface Zone {
   id:             string;
   name:           string;
-  tamilName?:     string; // Kept consistent across definitions
+  tamilName?:     string;
   emoji:          string;
   lat:            number;
   lng:            number;
@@ -118,18 +118,14 @@ export const MADURAI_ZONES: Zone[] = [
   },
 ];
 
-// --- CRITICAL DYNAMIC EXPORT FIX ---
-// This acts as the master dataset array. If you add tracking arrays for other cities later, 
-// you simply merge them here (e.g., [...MADURAI_ZONES, ...CHENNAI_ZONES]) and your UI handles it instantly!
-export const ALL_ZONES: Zone[] = [
-  ...MADURAI_ZONES
-];
+export const ALL_ZONES: Zone[] = [...MADURAI_ZONES];
 
-// Helper — get zone by id from master list
 export const getZone = (id: string): Zone | undefined =>
   ALL_ZONES.find(z => z.id === id);
 
-// Haversine distance formula (returns metres)
+// ─────────────────────────────────────────────────────────────────
+// 🌎 GEOLOCATION UTILITIES (Haversine & Formatter)
+// ─────────────────────────────────────────────────────────────────
 export function getDistanceMetres(
   lat1: number, lng1: number,
   lat2: number, lng2: number
@@ -147,13 +143,12 @@ export function getDistanceMetres(
 
 export const haversineDistance = getDistanceMetres;
 
-// Format distance for display
 export function formatDistance(metres: number): string {
   if (metres < 1000) return `${Math.round(metres)}m`;
   return `${(metres / 1000).toFixed(1)}km`;
 }
 
-export const COLLECT_RADIUS_METRES = 200;
+export const COLLECT_RADIUS_METRES = 80; // 🛠️ Snapped to 80m for public street access padding
 
 export function canCollect(
   userLat: number, userLng: number,
@@ -162,32 +157,45 @@ export function canCollect(
   return getDistanceMetres(userLat, userLng, zoneLat, zoneLng) <= COLLECT_RADIUS_METRES;
 }
 
+// ─────────────────────────────────────────────────────────────────
+// 🔮 DYNAMIC BETA ADAPTER ENGINE (Adapts to Chennai, Bangalore, etc.)
+// ─────────────────────────────────────────────────────────────────
 /**
- * SMART REGIONAL LOCALIZER (Dynamic UX Helper)
- * Call this function anywhere in your UI screens (like MapScreen or CollectionScreen) 
- * to instantly blend the names to match the user's current city footprint context!
+ * Spawns mock demo checkpoints adaptively clustered around the user's physical footprint.
+ * Prevents empty maps when testers run the beta build outside of Madurai.
  */
-export function getLocalizedZoneName(zone: Zone, userLat?: number, userLng?: number): string {
-  if (!userLat || !userLng) return zone.name;
-
-  // Check if the user is inside or immediately around the Madurai boundary coordinates
+export function generateAdaptiveDemoZones(userLat: number, userLng: number): Zone[] {
+  // Check if the user is physically inside or immediately near Madurai
   const distanceToMaduraiCenter = getDistanceMetres(userLat, userLng, 9.9252, 78.1198);
-  const IS_IN_MADURAI = distanceToMaduraiCenter <= 18000; // 18km coverage check
+  const IS_IN_MADURAI = distanceToMaduraiCenter <= 25000; // 25km radius check
 
   if (IS_IN_MADURAI) {
-    // Return custom, exciting localized mystery tags tailored for Madurai users
-    switch (zone.id) {
-      case 'sundharam_park':      return 'Sundharam Eco-Pocket';
-      case 'meenakshi_temple':    return 'Meenakshi Boundary Sanctum';
-      case 'vandiyur_teppakulam':  return 'Teppakulam Neon Waterway';
-      case 'vishal_de_mall':      return 'Chokkikulam Tech Corridor';
-      case 'gandhi_museum':       return 'Tamukkam Codex Vault';
-      case 'madurai_airport_road': return 'Goripalayam Traffic Matrix';
-      default:                    return zone.name;
-    }
+    return MADURAI_ZONES;
   }
 
-  // Fallback for Chennai (Egmore, Adyar), Coimbatore, etc. 
-  // Keeps the cool gaming vibe completely generic and accurate to their physical area!
-  return zone.name;
+  // 🌟 ADAPTER FALLBACK: If user is in Chennai, Bangalore, or Mumbai, 
+  // we offset their actual location to generate nearby checkpoints on their map streets!
+  return MADURAI_ZONES.map((zone, index) => {
+    // Generate slight mathematical coordinate offsets (within 300 - 800 meters)
+    // Using sine/cosine distributions ensures they always land scattered near the player
+    const angle = (index * (360 / MADURAI_ZONES.length) * Math.PI) / 180;
+    const radiusDegreeOffset = 0.004 + (index * 0.001); // Approx 400m to 900m spacing
+
+    const localLat = userLat + Math.sin(angle) * radiusDegreeOffset;
+    const localLng = userLng + Math.cos(angle) * radiusDegreeOffset;
+
+    // Remove specific Madurai titles for out-of-city players to keep it realistic
+    let genericName = zone.name;
+    if (zone.id === 'meenakshi_temple') genericName = 'Ancient Core Sanctum';
+    if (zone.id === 'sundharam_park') genericName = 'Vibrant Eco-Pocket Sector';
+    if (zone.id === 'vandiyur_teppakulam') genericName = 'Neon Hydro Matrix';
+
+    return {
+      ...zone,
+      name: `${genericName} #${100 + index}`,
+      tamilName: undefined, // Cleared if out of Tamil Nadu zone boundaries
+      lat: localLat,
+      lng: localLng,
+    };
+  });
 }
