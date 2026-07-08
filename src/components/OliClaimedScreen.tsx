@@ -63,7 +63,8 @@ export default function OliClaimedScreen({
   const scaleAnim = useRef(new Animated.Value(0)).current;
   const fadeAnim  = useRef(new Animated.Value(0)).current;
   const glowAnim  = useRef(new Animated.Value(0)).current;
-  const justFinishedBeta = olisFound >= betaTarget;
+  // 🌟 Change your line to look like this:
+const justFinishedBeta = betaTarget > 0 && olisFound >= betaTarget;
   const countdown = useCountdown(justFinishedBeta && visible);
 
   useEffect(() => {
@@ -103,25 +104,29 @@ export default function OliClaimedScreen({
 
         <Animated.View style={[s.content, { transform: [{ scale: scaleAnim }] }]}>
 
-          <View style={[s.iconWrap, justFinishedBeta && s.iconWrapComplete]}>
-            <Text style={s.icon}>{justFinishedBeta ? '🌟' : '✦'}</Text>
+          <View style={[s.iconWrap, (justFinishedBeta || nearestZone) && s.iconWrapComplete]}>
+            <Text style={s.icon}>{justFinishedBeta ? '🌟' : (nearestZone ? '✨' : '✦')}</Text>
           </View>
 
+          {/* Dynamic Top Text Labels */}
           <Text style={s.statusLabel}>
-            {justFinishedBeta ? 'TUTORIAL COMPLETE' : 'OLI ABSORBED'}
+            {justFinishedBeta 
+              ? 'TUTORIAL COMPLETE' 
+              : (nearestZone ? `${nearestZone.rarity.toUpperCase()} AURA SYNCED` : 'OLI ABSORBED')}
           </Text>
 
           <Text style={s.title}>
             {justFinishedBeta
               ? 'You understand\nhow it works'
-              : 'Your space\nis glowing'}
+              : (nearestZone ? nearestZone.name : 'Your space\nis glowing')}
           </Text>
 
           <Text style={s.tamil}>
             {justFinishedBeta ? 'மதுரையின் ஒளி உன்னில்' : 'உன் இடம் ஒளிர்கிறது'}
           </Text>
 
-          {!justFinishedBeta && (
+          {/* Demo/Beta Progress Dots — Only show if we aren't displaying a real zone card */}
+          {!justFinishedBeta && !nearestZone && (
             <View style={s.dotsRow}>
               {Array.from({ length: betaTarget }).map((_, i) => (
                 <View key={i} style={[s.dot, i < olisFound && s.dotFilled]}>
@@ -133,59 +138,70 @@ export default function OliClaimedScreen({
             </View>
           )}
 
-          {justFinishedBeta ? (
-            <View style={s.section}>
-
-              {/* Nearest real zone — specific, not generic */}
-              {nearestZone && (
-                <View style={s.zoneCard}>
-                  <View style={s.zoneCardTop}>
-                    <Text style={s.zoneEmoji}>{nearestZone.emoji}</Text>
-                    <View style={{ flex: 1 }}>
-                      <Text style={s.zoneDistLabel}>
-                        {nearestZone.distanceLabel} away right now
-                      </Text>
-                      <Text style={s.zoneName}>{nearestZone.name}</Text>
-                      <Text style={s.zoneRarity}>
-                        {nearestZone.rarity.toUpperCase()} · Real Oli
-                      </Text>
-                    </View>
+          {/* Core Content Body Section */}
+          <View style={s.section}>
+            
+            {/* Real World Zone Collection Card Display */}
+            {nearestZone && (
+              <View style={s.zoneCard}>
+                <View style={s.zoneCardTop}>
+                  <Text style={s.zoneEmoji}>{nearestZone.emoji}</Text>
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.zoneDistLabel}>
+                      {nearestZone.distanceLabel}
+                    </Text>
+                    <Text style={s.zoneName}>{nearestZone.name}</Text>
+                    <Text style={s.zoneRarity}>
+                      {nearestZone.rarity.toUpperCase()} · Real Oli
+                    </Text>
                   </View>
-                  <Text style={s.zoneDesc}>{nearestZone.description}</Text>
                 </View>
-              )}
-
-              {/* 24h double reward countdown */}
-              <View style={s.countdownCard}>
-                <Text style={s.countdownLabel}>
-                  ⏳ First outdoor Oli is worth DOUBLE
-                </Text>
-                <Text style={s.countdownTimer}>{countdown}</Text>
-                <Text style={s.countdownSub}>remaining to claim the bonus</Text>
+                {nearestZone.description ? (
+                  <Text style={s.zoneDesc}>{nearestZone.description}</Text>
+                ) : null}
               </View>
+            )}
 
-              {/* Rank hook */}
-              <View style={s.rankHook}>
-                <Text style={s.rankHookText}>
-                  You're rank #1 right now. Your first real-world{'\n'}
-                  Oli locks in your spot at the top.
-                </Text>
-              </View>
+            {/* Tutorial Elements: Only show if explicitly finishing tutorial setup */}
+            {justFinishedBeta && (
+              <>
+                <View style={s.countdownCard}>
+                  <Text style={s.countdownLabel}>
+                    ⏳ First outdoor Oli is worth DOUBLE
+                  </Text>
+                  <Text style={s.countdownTimer}>{countdown}</Text>
+                  <Text style={s.countdownSub}>remaining to claim the bonus</Text>
+                </View>
 
+                <View style={s.rankHook}>
+                  <Text style={s.rankHookText}>
+                    You're rank #1 right now. Your first real-world{'\n'}
+                    Oli locks in your spot at the top.
+                  </Text>
+                </View>
+              </>
+            )}
+
+            {/* Action Dynamic Control Buttons */}
+            {justFinishedBeta ? (
               <TouchableOpacity style={s.btnGold} onPress={onGoOutside}>
                 <Text style={s.btnGoldText}>EXPLORE MADURAI NOW</Text>
               </TouchableOpacity>
-            </View>
-          ) : (
-            <View style={s.section}>
-              <Text style={s.countText}>
-                {olisFound} of {betaTarget} Oli absorbed
-              </Text>
-              <TouchableOpacity style={s.btnGold} onPress={onContinue}>
-                <Text style={s.btnGoldText}>FIND NEXT OLI</Text>
-              </TouchableOpacity>
-            </View>
-          )}
+            ) : (
+              <>
+              
+                <Text style={s.countText}>
+                {nearestZone ? `${olisFound} Oli collected` : `${olisFound} of ${betaTarget} Oli absorbed`}
+                </Text>
+                <TouchableOpacity style={s.btnGold} onPress={onContinue}>
+                  <Text style={s.btnGoldText}>
+                    {nearestZone ? 'DISMISS AURA' : 'FIND NEXT OLI'}
+                  </Text>
+                </TouchableOpacity>
+              </>
+            )}
+            
+          </View>
 
         </Animated.View>
       </Animated.View>

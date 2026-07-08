@@ -1,9 +1,10 @@
 // screens/CollectionScreen.tsx
-import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, Dimensions, ActivityIndicator, Platform } from 'react-native';
+import React, { useEffect } from 'react';
+import { View, Text, StyleSheet, ScrollView, Dimensions, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Colors, FontSize, Spacing, Radius } from '../constants/theme';
 import { MADURAI_ZONES } from '../constants/zones';
+import { useOli } from './OliContext';
 import { supabase } from '../services/ExplorationService';
 import * as Application from 'expo-application';
 
@@ -17,87 +18,78 @@ const RARITY_COLORS = {
 };
 
 export default function CollectionScreen() {
-  const [collectedZoneIds, setCollectedZoneIds] = useState<string[]>([]);
-  const [loading, setLoading] = useState(true);
+  // 🔄 Bind directly to global state provider to maintain continuous synchronization
+  const { collectedZoneIds, totalOliCount, rareCount, legendaryCount, claimAura } = useOli();
 
+  // 🛰️ Sync initial database records down into context memory once at session startup
   useEffect(() => {
-    async function loadCollectedZones() {
+    async function syncDatabaseRecordsWithContext() {
       try {
-        // Resolve platform signature safely
         const deviceId = Platform.OS === 'android' 
           ? await Application.getAndroidId() 
           : await Application.getIosIdForVendorAsync();
 
         if (!deviceId) return;
 
-        // Fetch your verified profile tracking information
         const { data, error } = await supabase
           .from('user_profiles')
-          .select('collected_zone_ids') // Ensure this matches your Supabase array column name!
+          .select('collected_zone_ids') 
           .eq('device_id', deviceId)
           .single();
 
         if (data && data.collected_zone_ids) {
-          setCollectedZoneIds(data.collected_zone_ids);
+          // Hydrate the shared state provider with records present on the server
+          data.collected_zone_ids.forEach((id: string) => {
+            const matchedZone = MADURAI_ZONES.find(z => z.id.toString() === id.toString());
+            if (matchedZone) {
+              claimAura(matchedZone);
+            }
+          });
         }
       } catch (err) {
-        console.error("Failed to sync Grid Mapping server records:", err);
-      } finally {
-        setLoading(false);
+        console.error("Failed to sync Grid Mapping server records with Context layer:", err);
       }
     }
 
-    loadCollectedZones();
+    // Only run if the context is currently empty to prevent overwrite loops
+    if (totalOliCount === 0) {
+      syncDatabaseRecordsWithContext();
+    }
   }, []);
 
-  // Filter lists dynamically based on real database entries
-  const collected = MADURAI_ZONES.filter(z => collectedZoneIds.includes(z.id));
-  const locked    = MADURAI_ZONES.filter(z => !collectedZoneIds.includes(z.id));
-  const total     = collected.length;
-
-  if (loading) {
-    return (
-      <SafeAreaView style={[s.safe, { justifyContent: 'center', alignItems: 'center' }]}>
-        <ActivityIndicator color={Colors.gold} size="large" />
-        <Text style={{ color: Colors.fg2, marginTop: 12, fontSize: FontSize.sm }}>
-          Connecting to grid mapping server...
-        </Text>
-      </SafeAreaView>
-    );
-  }
+  // Filter local arrays using context variables
+  const collected = MADURAI_ZONES.filter(z => collectedZoneIds.includes(z.id.toString()));
+  const locked    = MADURAI_ZONES.filter(z => !collectedZoneIds.includes(z.id.toString()));
 
   return (
     <SafeAreaView style={s.safe}>
       <View style={s.header}>
         <Text style={s.title}>Your Oli</Text>
         <Text style={s.sub}>
-          {total === 0
+          {totalOliCount === 0
             ? 'Visit real places nearby to collect Oli'
-            : `${total} zone${total > 1 ? 's' : ''} visited · ${total} Oli collected`}
+            : `${totalOliCount} zone${totalOliCount > 1 ? 's' : ''} visited · ${totalOliCount} Oli collected`}
         </Text>
       </View>
 
+      {/* 📊 DYNAMIC GLOBAL COUNTERS CONTAINER */}
       <View style={s.statsRow}>
         <View style={s.statCard}>
-          <Text style={[s.statVal, { color: Colors.gold }]}>{total}</Text>
+          <Text style={[s.statVal, { color: Colors.gold }]}>{totalOliCount}</Text>
           <Text style={s.statLbl}>Collected</Text>
         </View>
         <View style={s.statCard}>
-          <Text style={[s.statVal, { color: Colors.cyan }]}>
-            {collected.filter(z => z.rarity === 'rare').length}
-          </Text>
+          <Text style={[s.statVal, { color: Colors.cyan }]}>{rareCount}</Text>
           <Text style={s.statLbl}>Rare</Text>
         </View>
         <View style={s.statCard}>
-          <Text style={[s.statVal, { color: Colors.gold }]}>
-            {collected.filter(z => z.rarity === 'legendary').length}
-          </Text>
+          <Text style={[s.statVal, { color: Colors.gold }]}>{legendaryCount}</Text>
           <Text style={s.statLbl}>Legendary</Text>
         </View>
       </View>
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 100 }}>
-        {total === 0 && (
+        {totalOliCount === 0 && (
           <View style={s.emptyWrap}>
             <Text style={s.emptyIcon}>✦</Text>
             <Text style={s.emptyTitle}>No Oli collected yet</Text>
@@ -108,7 +100,7 @@ export default function CollectionScreen() {
             
             <View style={s.hintZones}>
               {MADURAI_ZONES.slice(0, 3).map(z => (
-                <View key={z.id} style={s.hintZone}>
+                <View key={z.id.toString()} style={s.hintZone}>
                   <Text style={s.hintEmoji}>{z.emoji || "📍"}</Text>
                   <Text style={s.hintName}>{z.name}</Text>
                 </View>
@@ -122,9 +114,10 @@ export default function CollectionScreen() {
             <Text style={s.sectionLabel}>COLLECTED</Text>
             <View style={s.grid}>
               {collected.map(zone => {
-                const rc = (RARITY_COLORS as any)[zone.rarity] || RARITY_COLORS.common;
+                const tier = (zone.rarity || 'common').toLowerCase();
+                const rc = (RARITY_COLORS as any)[tier] || RARITY_COLORS.common;
                 return (
-                  <View key={zone.id} style={s.card}>
+                  <View key={zone.id.toString()} style={s.card}>
                     <View style={[s.rarityTag, { backgroundColor: rc.bg }]}>
                       <Text style={[s.rarityText, { color: rc.text }]}>
                         {zone.rarity ? zone.rarity.toUpperCase() : 'COMMON'}
@@ -146,7 +139,7 @@ export default function CollectionScreen() {
             <Text style={s.sectionLabel}>UNDISCOVERED — {locked.length} remaining</Text>
             <View style={s.grid}>
               {locked.map(zone => (
-                <View key={zone.id} style={[s.card, s.cardLocked]}>
+                <View key={zone.id.toString()} style={[s.card, s.cardLocked]}>
                   <View style={[s.rarityTag, { backgroundColor: '#ffffff05' }]}>
                     <Text style={[s.rarityText, { color: Colors.fg3 }]}>
                       {zone.rarity ? zone.rarity.toUpperCase() : 'COMMON'}
@@ -169,7 +162,7 @@ export default function CollectionScreen() {
 }
 
 const s = StyleSheet.create({
-  safe:   { flex: 1, backgroundColor: Colors.black },
+  safe:   { flex: 1, backgroundColor: '#0C0F14' },
   header: { padding: Spacing.md, paddingTop: Spacing.lg },
   title:  { fontSize: 32, fontWeight: '900', color: Colors.gold, letterSpacing: 3 },
   sub:    { fontSize: FontSize.xs, color: Colors.fg2, marginTop: 4 },

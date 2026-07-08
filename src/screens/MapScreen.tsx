@@ -12,7 +12,7 @@ import { useLocation } from '../hooks/useLocation';
 import { useNearbyZones } from '../hooks/useNearbyZones';
 import { useExploration } from '../hooks/useExploration';
 import { useStreak } from '../hooks/useStreak';
-import { canCollect, COLLECT_RADIUS_METRES } from '../constants/zones';
+import { canCollect, COLLECT_RADIUS_METRES, RarityTier } from '../constants/zones';
 import { Colors, FontSize, Spacing, Radius } from '../constants/theme';
 import { EnrichedZone } from '../hooks/useNearbyZones';
 import ZoneSheet from '../components/ZoneSheet';
@@ -24,7 +24,8 @@ import { ProgressPayload } from '../components/ZoneSheet';
 import { syncDeviceProfile } from '../services/ExplorationService'; 
 import { supabase } from '../services/ExplorationService';
 import { Modal, Animated, Linking, Platform } from 'react-native';
-
+import { useOli } from './OliContext';
+import { Rarity } from '../constants/theme';
 import { generateAdaptiveDemoZones } from '../constants/zones'; // Adjust path if needed
 // Keep your Expo imports below it...
 // Explicitly import the namespace modules from expo libraries
@@ -48,20 +49,27 @@ function computeFallbackDistance(lat1: number, lon1: number, lat2: number, lon2:
   return R * c;
 }
 
+const FILTER_OPTIONS = [
+  { id: 'ALL', label: '🌐 All Auras', rangeText: 'Global View' },
+  { id: 'V_NEARBY', label: '⚡ Ultra Close', rangeText: '≤ 150m' },
+  { id: 'NEARBY', label: '👟 Walking', rangeText: '150m - 500m' },
+  { id: 'FAR', label: '🚴 Neighborhood', rangeText: '500m - 1.5km' },
+  { id: 'EXTREME', label: '🔭 Horizon', rangeText: '> 1.5km' },
+];
+
+
+
 export default function MapScreen({
   playerName =  'Explorer',
-  collectedZoneIds = [],
-  onOliCollected,
   onZoneVisited,
 }: {
   playerName?: string;
-  collectedZoneIds?: string[];
-  onOliCollected?: (totalOli: number) => void;
   onZoneVisited?: (zoneId: string) => void;
 }) {
   const { location } = useLocation();
   const { zones: mockZones, loading: mockLoading } = useNearbyZones(location);
   const exploration = useExploration();
+  const { claimAura, collectedZoneIds } = useOli();
   
   const { currentStreak, recordVisit } = useStreak();
   const [isDemoMode, setIsDemoMode] = useState(true);
@@ -80,6 +88,7 @@ export default function MapScreen({
   
   const webViewRef = useRef<WebView>(null);
   const [demoSteps, setDemoSteps] = useState(0);
+  const [activeRange, setActiveRange] = useState<'ALL' | 'V_NEARBY' | 'NEARBY' | 'FAR' | 'EXTREME'>('ALL');
 
   // Unified controller switches sources instantly between mock simulation and real PostGIS locations
   // const zones = isDemoMode ? mockZones : dbZones;
@@ -87,8 +96,22 @@ export default function MapScreen({
   
   // 🎆 Kicks off our subtle zero-touch native animation overlay state
   const [showNativePulse, setShowNativePulse] = useState(false);
+  
+  // 🔒 COOLDOWN LATCH STATE: Eradicates flash refresh cycles during active claim sequences
+  const [isProcessingClaim, setIsProcessingClaim] = useState(false);
+  const [justCollectedZone, setJustCollectedZone] = useState<any>(null);
 
   const ANIMATION_DURATION = 700; 
+
+  // ==========================================
+  // 🛡️ SEGREGATED MODE SYSTEM PROGRESS TRACKERS
+  // ==========================================
+  const [demoAbsorbedCount, setDemoAbsorbedCount] = useState(0);
+  const DEMO_TOTAL_STEPS = 5;
+
+  const realWorldAbsorbedCount = useMemo(() => {
+    return Array.isArray(collectedZoneIds) ? collectedZoneIds.length : 0;
+  }, [collectedZoneIds]);
 
   // ==========================================
   // 🎆 SUBTLE NATIVE PULSE OVERLAY COMPONENT
@@ -144,29 +167,130 @@ export default function MapScreen({
   };
   
   const zones = useMemo(() => {
-    if (isDemoMode && location?.lat && location?.lng) {
-      return generateAdaptiveDemoZones(location.lat, location.lng).map((z, index) => {
-        const fakeDistance = Math.max(0, 150 - (demoSteps * 40)); 
-        return {
-          id: z.id,
-          name: z.name,
-          lat: z.lat,
-          lng: z.lng,
-          emoji: z.emoji || '✨',
-          rarity: z.rarity || 'common',
-          description: z.description,
-          isSurging: z.rarity === 'legendary',
-          distanceMetres: fakeDistance,
-          distanceLabel: fakeDistance === 0 ? "Ready to Claim!" : `${fakeDistance}m away`,
-          location: `POINT(${z.lng} ${z.lat})`
-        };
-      });
+    // Determine our raw data source safely
+    const rawSource = (isDemoMode && location?.lat && location?.lng)
+      ? generateAdaptiveDemoZones(location.lat, location.lng)
+      : (dbZones || []);
+
+    if (!Array.isArray(rawSource) || rawSource.length === 0) {
+      return [];
     }
-    return dbZones;
-  }, [isDemoMode, location?.lat, location?.lng, demoSteps, dbZones]);
+
+    // 🛰️ Explicit return mapping to satisfy the strict EnrichedZone interface architecture
+    return rawSource.map((rawZone, index): EnrichedZone => {
+      const z = rawZone as any;
+
+      // Emergency placeholder fallback if an item array boundary evaluation yields null blocks
+      if (!z) {
+        return {
+          id: `emergency_fallback_${index}`,
+          name: `Aura Checkpoint ${index + 1}`,
+          lat: location?.lat || 0,
+          lng: location?.lng || 0,
+          emoji: '✨',
+          rarity: 'common' as RarityTier,
+          description: 'Synchronizing local positioning data stream.',
+          isSurging: false,
+          distanceMetres: 100,
+          distanceLabel: 'Scanning...'
+        };
+      }
+
+      // Standardize IDs across mock strings, numbers, and raw database schema variations safely
+      let safeId = `demo_zone_${index}`;
+      if (z.id !== undefined && z.id !== null) {
+        safeId = z.id.toString();
+      } else if (z.zone_id !== undefined && z.zone_id !== null) {
+        safeId = z.zone_id.toString(); 
+      }
+
+      // Stratify distances cleanly to fully satisfy each filter group range on your HUD
+      let baseDistance = 100;
+      if (index % 4 === 1) baseDistance = 350;        // 'NEARBY'
+      else if (index % 4 === 2) baseDistance = 850;   // 'FAR'
+      else if (index % 4 === 3) baseDistance = 1800;  // 'EXTREME'
+
+      const fakeDistance = isDemoMode 
+        ? Math.max(0, baseDistance - (demoSteps * 40)) 
+        : (z.distanceMetres || 0);
+
+      return {
+        id: safeId,
+        name: z.name || z.zone_name || `Aura Point ${index + 1}`,
+        lat: Number(z.lat || z.latitude || 0),
+        lng: Number(z.lng || z.longitude || 0),
+        emoji: z.emoji || '✨',
+        rarity: (z.rarity || 'common') as RarityTier,
+        description: z.description || 'Secure active grid checkpoint mapping signal routes.',
+        isSurging: z.rarity === 'legendary' || !!z.isSurging,
+        distanceMetres: fakeDistance,
+        distanceLabel: fakeDistance === 0 ? "Ready to Claim!" : `${fakeDistance}m away`
+      };
+    });
+    // 🎯 STABILIZED DEPENDENCIES: Stripped real-time location tracking coordinates to stop UI loop shifting
+  }, [isDemoMode, demoSteps, dbZones]);
+
+  const filteredZones = useMemo(() => {
+    const primaryFilter = zones.filter(zone => {
+      if (activeRange === 'ALL') return true;
+      if (activeRange === 'V_NEARBY') return zone.distanceMetres <= 150;
+      if (activeRange === 'NEARBY') return zone.distanceMetres > 150 && zone.distanceMetres <= 500;
+      if (activeRange === 'FAR') return zone.distanceMetres > 500 && zone.distanceMetres <= 1500;
+      if (activeRange === 'EXTREME') return zone.distanceMetres > 1500;
+      return true;
+    });
+
+    // 🛡️ ANTI-TOY-MODEL SAFEGUARD: If a specific range is dry, auto-populate with the baseline zones
+    if (primaryFilter.length === 0 && zones.length > 0) {
+      console.log(`⚠️ Map Range '${activeRange}' returned empty. Injecting baseline coordinates.`);
+      return zones.slice(0, 3); // Always show at least the top 3 closest items
+    }
+
+    return primaryFilter;
+  }, [zones, activeRange]);
+
+  // ==========================================
+  // 🗂️ SAFE SORTING & TARGET SELECTION
+  // ==========================================
+  const sortedZones = useMemo(() => {
+    if (!filteredZones || filteredZones.length === 0) return [];
+    
+    return [...filteredZones].sort((a, b) => {
+      const aSurge = a?.isSurging ? 1 : 0;
+      const bSurge = b?.isSurging ? 1 : 0;
+      if (aSurge !== bSurge) return bSurge - aSurge;
+      
+      return (a?.distanceMetres || 0) - (b?.distanceMetres || 0);
+    });
+  }, [filteredZones]);
+
+  const unvisitedRealZones = useMemo(() => {
+    // 🛡️ Explicit matching guard avoids logical inversion where everything is marked collected
+    const safeCollectedIds = (collectedZoneIds || []).map(id => id?.toString().trim());
+    return sortedZones.filter(z => z?.id && !safeCollectedIds.includes(z.id.toString().trim()));
+  }, [sortedZones, collectedZoneIds]);
+
+  // Fallback to a completely safe mock object if no zones are loaded yet
+  const closestTarget = unvisitedRealZones[0] || sortedZones[0] || {
+    id: 'fallback_idle',
+    name: 'Scanning...',
+    lat: location?.lat || 0,
+    lng: location?.lng || 0,
+    distanceMetres: 9999
+  }; 
+
+  // 🛡️ CRASH GUARD: Safe optional chaining on coordinate checking
+  const isTargetInRange = !!(
+    location?.lat && 
+    location?.lng && 
+    closestTarget?.lat && 
+    closestTarget?.lng && 
+    canCollect(location.lat, location.lng, closestTarget.lat, closestTarget.lng)
+  );
 
   useEffect(() => {
     try {
+      // ⚡ Include street_name directly inside the table creation script
       localDb.execSync(`
         CREATE TABLE IF NOT EXISTS local_checkpoints (
           id TEXT PRIMARY KEY,
@@ -175,16 +299,10 @@ export default function MapScreen({
           emoji TEXT,
           description TEXT,
           latitude REAL,
-          longitude REAL
+          longitude REAL,
+          street_name TEXT
         );
       `);
-      
-      // 🌟 Migrate the schema safely ONCE at boot-up right here
-      try {
-        localDb.execSync(`ALTER TABLE local_checkpoints ADD COLUMN street_name TEXT;`);
-      } catch {
-        // Column already exists, safe to pass
-      }
       
       console.log("⚓ Local SQLite storage framework safely anchored.");
     } catch (dbInitErr) {
@@ -194,11 +312,10 @@ export default function MapScreen({
 
   const syncNearbyGeofences = async (listOfOlis: any[]) => {
     try {
-      // 1. Structural Platform Check
       if (Platform.OS === 'android' && __DEV__ && !process.env.EXPO_PUBLIC_DEV_BUILD) {
         const isRegistered = await TaskManager.isTaskRegisteredAsync('BACKGROUND_OLI_RADAR').catch(() => false);
         if (!isRegistered) {
-          console.log("⚠️ Android background tracking skipped: TaskManager not fully linked in Expo Go environment.");
+          console.log("⚠️ Android background tracking skipped: TaskManager not fully linked.");
           return;
         }
       }
@@ -206,7 +323,6 @@ export default function MapScreen({
       const { status } = await Location.requestBackgroundPermissionsAsync();
       if (status !== 'granted') return;
 
-      // 2. Wrap task validation checks in individual safe blocks
       try {
         const isRunning = await TaskManager.isTaskRegisteredAsync('BACKGROUND_OLI_RADAR');
         if (isRunning) {
@@ -216,10 +332,12 @@ export default function MapScreen({
         console.log("⚠️ Handled native task bypass wrapper safely:", taskErr.message || taskErr);
       }
 
-      if (!listOfOlis || listOfOlis.length === 0) return;
+      if (!listOfOlis || !Array.isArray(listOfOlis) || listOfOlis.length === 0) return;
 
-      // Filter optimization: track only the top 2 rarest elements
-      const optimizedList = [...listOfOlis]
+      // 🛡️ CRASH GUARD: Filter out any null/undefined elements before sorting
+      const cleanOlis = listOfOlis.filter(oli => oli && (oli.id !== undefined || oli.zone_id !== undefined));
+
+      const optimizedList = [...cleanOlis]
         .sort((a, b) => (b.rarity === 'legendary' ? 2 : 1) - (a.rarity === 'legendary' ? 2 : 1))
         .slice(0, 2);
 
@@ -230,21 +348,23 @@ export default function MapScreen({
         const longitude = cleanedCoords[0] ? parseFloat(cleanedCoords[0]) : (oli.lng || oli.longitude);
         const latitude = cleanedCoords[1] ? parseFloat(cleanedCoords[1]) : (oli.lat || oli.latitude);
 
+        // 🛡️ CRASH GUARD: Defensive ID extraction
+        const safeGeofenceId = oli.id ? oli.id.toString() : (oli.zone_id ? oli.zone_id.toString() : `geofence_${index}`);
+
         return {
-          identifier: oli.id?.toString() || `geofence_${index}`,
-          latitude: latitude,
-          longitude: longitude,
+          identifier: safeGeofenceId,
+          latitude: latitude || 0,
+          longitude: longitude || 0,
           radius: 150,
           notifyOnEntry: true,
           notifyOnExit: false,
         };
       });
 
-      // 3. Start Geofencing inside a safe evaluation block
       await Location.startGeofencingAsync('BACKGROUND_OLI_RADAR', activeTrackingZones);
       console.log(`📡 Native hardware geofencing registered for ${activeTrackingZones.length} targets.`);
     } catch (err: any) { 
-      console.log("🚨 Geofence layout assignment bypassed safely to prevent component crash:", err.message || err);
+      console.log("🚨 Geofence layout assignment bypassed safely:", err.message || err);
     }
   };
 
@@ -266,54 +386,120 @@ export default function MapScreen({
     }
   };
 
+  const handleRealZoneCollected = useCallback((zoneId: string) => {
+    onZoneVisited?.(zoneId);
+    recordVisit();
+  }, [onZoneVisited, recordVisit]);
+
   // =================================================================
-  // 🔄 RE-SYNCHRONIZED LIFECYCLE EFFECT HOOK BLOCKS
+  // 🔄 RE-SYNCHRONIZED LIFECYCLE EFFECT HOOK BLOCKS (SEGREGATED)
   // =================================================================
   useEffect(() => {
-    if (exploration.state === 'claimed') {
-      console.log("🎉 Secure claim animation cycle initiated.");
+  // 🛡️ LATCH VERIFICATION: Prevents multi-execution cycles over active frames
+  if (exploration.state === 'claimed' && !isProcessingClaim) {
+    console.log(`🎉 Secure claim sequence initiated. Mode: ${isDemoMode ? 'DEMO' : 'PRODUCTION'}`);
+    setIsProcessingClaim(true); // Lock thread to prevent dual fires
+    
+    setOliVisible(true);
+    setShowNativePulse(true); 
+    triggerParticleBurst(); 
+    
+    if (isDemoMode) {
+      // Increment ONLY the local home simulation trackers
+      setDemoAbsorbedCount(prev => Math.min(prev + 1, DEMO_TOTAL_STEPS));
+      setDemoSteps(prev => prev + 1);
       
-      // 1. Kick off your visual feedback instantly
-      setOliVisible(true);
-      setShowNativePulse(true); // 🌟 Trigger the zero-touch Native UI animation pulse layer
-      triggerParticleBurst(); // Custom visual function
-      onOliCollected?.(exploration.olisFound);
+      // Release latch for demo walks so subsequent steps can be claimed
+      setIsProcessingClaim(false);
+    } else {
+      // Real-World Mode: Execute standard remote database storage operations
+      if (closestTarget && closestTarget.id && closestTarget.id !== 'fallback_idle' && !closestTarget.id.startsWith('emergency_fallback_')) {
+        try {
+          const targetObj = closestTarget as any;
+          const cleanIdString = targetObj.id ? targetObj.id.toString().trim() : '';
+          
+          if (cleanIdString) {
+            // 🌟 STEP 2 INTEGRATION: Lock the exact dynamic place data into state for your modal layout!
+            setJustCollectedZone(targetObj);
 
-      // 2. ⏳ THE TIMEOUT CLEANUP: Reset the state machine after the visual completes
-      const animationTimer = setTimeout(() => {
-        resetExplorationStateToScanning(); 
-        setOliVisible(false);
-      }, 1500); // Keep it crisp — 1.5 seconds max!
-
-      return () => clearTimeout(animationTimer);
+            // Fortified context update: Send the full object safely down the line
+            claimAura(targetObj);
+            
+            // Trigger native persistence or map updates
+            handleRealZoneCollected(cleanIdString);
+          }
+        } catch (handlerError: any) {
+          console.log("⚠️ State collection handler bypassed a structural mismatch:", handlerError.message || handlerError);
+        }
+      } else {
+        console.log("ℹ️ Animation displayed via mock target tracking anchor. Context collection state update skipped.");
+        setIsProcessingClaim(false); // Release structural lock for safety
+      }
     }
-  }, [exploration.state]); // 🌟 REMOVED 'location' to prevent infinite multi-trigger loops while walking!
 
-  useEffect(() => {
-    const surging = zones.find(z => z.isSurging);
-    if (surging && !surgingZone) {
-      setSurgingZone(surging);
-      setSurgeOpen(true);
+    // Extends the view window comfortably before cooling down the thread locks
+    const animationTimer = setTimeout(() => {
+      resetExplorationStateToScanning(); 
+      setOliVisible(false);
+      setIsProcessingClaim(false); // Open thread
+    }, 2500); 
+
+    return () => clearTimeout(animationTimer);
+  }
+}, [exploration.state, isDemoMode, closestTarget, claimAura, handleRealZoneCollected, isProcessingClaim]);
+
+  // Prevent initial surge notifications from stacking on top of an active claim event
+useEffect(() => {
+  // 🛡️ Yield rendering thread if a claim is actively popping up or processing
+  if (oliVisible || isProcessingClaim) return; 
+
+  const surging = zones.find(z => z && z.isSurging);
+  
+  // Only trigger the surge state machine if the zone is valid and NOT already collected
+  if (surging && !surgingZone) {
+    const surgingIdStr = surging.id ? surging.id.toString().trim() : '';
+    
+    // Check against your context's collection list to prevent accidental historical pops
+    if (collectedZoneIds && collectedZoneIds.includes(surgingIdStr)) {
+      console.log(`ℹ️ Surging check bypassed: Zone ${surgingIdStr} already registered as collected.`);
+      return;
     }
-  }, [zones]);
+
+    setSurgingZone(surging);
+    setSurgeOpen(true);
+  }
+}, [zones, oliVisible, isProcessingClaim, collectedZoneIds, surgingZone]);
 
   // Synchronizes your layout state directly with the inner rendering engine of the Leaflet layer
   useEffect(() => {
-    if (location && webViewRef.current) {
+    if (location && webViewRef.current && Array.isArray(zones)) {
+      
+      // 🛡️ CRASH & IDENTIFIER MATCHING GUARD
+      const safeCollectedIds = (collectedZoneIds || []).map(id => id?.toString().trim());
+      
+      const safeLeafletZones = zones
+        .filter(z => z && z.id)
+        .map(z => {
+          const safeIdString = z.id.toString().trim();
+          
+          return {
+            id: safeIdString,
+            lat: z.lat,
+            lng: z.lng,
+            emoji: z.emoji || '✨',
+            isCollected: safeCollectedIds.includes(safeIdString), // Precision comparison matching
+            rarity: z.rarity || 'common'
+          };
+        });
+
       const dataPayload = {
         type: 'UPDATE_STATE',
         lat: location.lat,
         lng: location.lng,
-        zones: zones ? zones.map(z => ({
-          id: z.id?.toString(),
-          lat: z.lat,
-          lng: z.lng,
-          emoji: z.emoji || '✨',
-          isCollected: collectedZoneIds.includes(z.id?.toString()),
-          rarity: z.rarity || 'common'
-        })) : [],
+        zones: safeLeafletZones,
         floatingOli: isDemoMode ? exploration.floatingOli : null
       };
+      
       webViewRef.current.postMessage(JSON.stringify(dataPayload));
     }
   }, [location?.lat, location?.lng, zones, exploration.floatingOli, isDemoMode, exploration.isBetaDone, collectedZoneIds]);
@@ -339,188 +525,187 @@ export default function MapScreen({
   // 🔄 PRODUCTION SYNC ENGINE - SUPABASE TO LOCAL SQLITE CACHE
   // =================================================================
   useEffect(() => {
-    const syncSupabaseToLocalSQLite = async () => {
-      if (isDemoMode || !location?.lat || !location?.lng) return;
+  const syncSupabaseToLocalSQLite = async () => {
+    if (isDemoMode || !location?.lat || !location?.lng) return;
 
-      try {
-        console.log("🔄 Syncing neighborhood grid from Supabase...");
+    try {
+      const { data: remoteOlis, error: remoteError } = await supabase.rpc('get_nearby_olis_v2', {
+        user_lat: location.lat,
+        user_lng: location.lng,
+        radius_meters: 6000.0 
+      });
 
-        // 1. Ensure the local SQLite table matches our new schema layout
-        localDb.execSync(`
-          ALTER TABLE local_checkpoints ADD COLUMN street_name TEXT;
-        `);
-      } catch (schemaErr) {
-        // Silent catch: Column already exists in SQLite, proceed safely
-      }
+      if (remoteError || !remoteOlis || !Array.isArray(remoteOlis)) return;
 
-      try {
-        // 2. Fetch fresh PostGIS verified data from your version 2 RPC routine
-        const { data: remoteOlis, error: remoteError } = await supabase.rpc('get_nearby_olis_v2', {
-          user_lat: location.lat,
-          user_lng: location.lng,
-          radius_meters: 2000.0 // Scan a 2km radius around your exact home coordinates
-        });
+      if (remoteOlis.length > 0) {
+        localDb.execSync(`DELETE FROM local_checkpoints`);
 
-        if (remoteError) {
-          console.error("🚨 Remote fetch failure during sync:", remoteError);
-          return;
+        for (const oli of remoteOlis) {
+          if (!oli) continue;
+          
+          // Absolute fail-safe key picking
+          const extractId = oli.id || oli.zone_id || oli.uid;
+          if (!extractId) continue; 
+
+          localDb.runSync(
+            `INSERT OR REPLACE INTO local_checkpoints 
+              (id, name, rarity, emoji, description, latitude, longitude, street_name) 
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              String(extractId),
+              oli.name || 'Unknown Oli Point',
+              oli.rarity || 'common',
+              oli.emoji || '✨',
+              oli.description || '',
+              Number(oli.latitude || oli.lat || 0),
+              Number(oli.longitude || oli.lng || 0),
+              oli.street_name || null
+            ]
+          );
         }
-
-        if (remoteOlis && remoteOlis.length > 0) {
-          // 3. Clear existing local checkpoints inside this neighborhood radius to avoid primary key collisions
-          localDb.execSync(`DELETE FROM local_checkpoints`);
-
-          // 4. Batch insert the new PostGIS structures into your local hardware cache
-          for (const oli of remoteOlis) {
-            localDb.runSync(
-              `INSERT OR REPLACE INTO local_checkpoints 
-                (id, name, rarity, emoji, description, latitude, longitude, street_name) 
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-              [
-                oli.id.toString(),
-                oli.name,
-                oli.rarity,
-                oli.emoji,
-                oli.description,
-                oli.latitude,
-                oli.longitude,
-                oli.street_name // Successfully seeds local layout column
-              ]
-            );
-          }
-          console.log(`✅ Cache synchronized! Saved ${remoteOlis.length} local checkpoints around your home.`);
-        }
-      } catch (syncErr) {
-        console.error("🚨 Production synchronization loop crashed:", syncErr);
       }
-    };
+    } catch (syncErr) {
+      console.error("🚨 Production synchronization layer crashed:", syncErr);
+    }
+  };
 
-    syncSupabaseToLocalSQLite();
-  }, [location?.lat, location?.lng, isDemoMode]);
+  syncSupabaseToLocalSQLite();
+}, [location?.lat, location?.lng, isDemoMode]);
 
   // =================================================================
   // 🛰️ LOCALIZED RADAR ENGINE WITH OFFLINE STREET PARSING
   // =================================================================
-  useEffect(() => {
-    const scanLocalPerimeter = async () => {
-      if (!location?.lat || !location?.lng) return;
+  // =================================================================
+// 🛰️ LOCALIZED RADAR ENGINE WITH OFFLINE STREET PARSING
+// =================================================================
+useEffect(() => {
+  const scanLocalPerimeter = async () => {
+    if (!location?.lat || !location?.lng) return;
 
-      // Distance Threshold: Only execute query cycles if the player moves more than 15 meters
-      if (lastScanCoords) {
-        const distanceMoved = computeFallbackDistance(
-          lastScanCoords.lat, lastScanCoords.lng,
-          location.lat, location.lng
-        );
-        if (distanceMoved < 15) return; 
-      }
-
-      setDbLoading(true);
-      setLastScanCoords({ lat: location.lat, lng: location.lng });
-
-      try {
-        // High-speed bounding box calculation (Haversine approximation filter)
-        const latBound = 1500 / 111000; 
-        const lngBound = 1500 / (111000 * Math.cos(location.lat * Math.PI / 180));
-
-        const minLat = location.lat - latBound;
-        const maxLat = location.lat + latBound;
-        const minLng = location.lng - lngBound;
-        const maxLng = location.lng + lngBound;
-
-        // Sync execution directly against internal storage hardware
-        const results: any[] = localDb.getAllSync(
-          `SELECT * FROM local_checkpoints 
-           WHERE latitude BETWEEN ? AND ? 
-           AND longitude BETWEEN ? AND ?`,
-          [minLat, maxLat, minLng, maxLng]
-        );
-
-        // Convert the local database rows into structured frontend UI cards
-        const mappedOlis: EnrichedZone[] = results
-          .map((row: any) => {
-            const distance = computeFallbackDistance(
-              location.lat, location.lng, 
-              row.latitude, row.longitude
-            );
-
-            // Synchronize naming convention framework with online PostGIS dataset
-            const tier = (row.rarity || 'common').toLowerCase();
-            let prefix = 'Koodal';
-
-            if (tier === 'uncommon') {
-              prefix = 'Vaigai';
-            } else if (tier === 'rare') {
-              prefix = 'Sangam';
-            } else if (tier === 'legendary') {
-              prefix = 'Pandiyan';
-            }
-
-            // Safe fallback: check row.street_name directly. If it doesn't exist yet, use row.name
-            const validStreet = row.street_name || null;
-            const stylizedName = validStreet 
-              ? `${prefix} ${tier === 'legendary' ? 'Oli' : 'Aura'} @ ${validStreet}`
-              : row.name;
-
-            return {
-              id: row.id?.toString(),
-              name: stylizedName,
-              lat: row.latitude,
-              lng: row.longitude,
-              emoji: row.emoji || '✨',
-              rarity: row.rarity || 'common',
-              description: row.description || 'Secure active grid checkpoint mapping signal routes.',
-              isSurging: row.rarity === 'legendary',
-              distanceMetres: distance,
-              distanceLabel: distance > 1000 
-                ? `${(distance / 1000).toFixed(1)}km away` 
-                : `${Math.round(distance)}m away`,
-              location: `POINT(${row.longitude} ${row.latitude})`
-            };
-          })
-          .sort((a, b) => a.distanceMetres - b.distanceMetres);
-
-        setDbZones(mappedOlis);
-
-        if (mappedOlis && mappedOlis.length > 0) {
-          syncNearbyGeofences(mappedOlis);
-        }
-      } catch (err) {
-        console.error("🚨 Localized radar database scanning failed:", err);
-      } finally {
-        setDbLoading(false);
-      }
-    };
-
-    if (!isDemoMode) {
-      scanLocalPerimeter();
+    if (lastScanCoords) {
+      const distanceMoved = computeFallbackDistance(
+        lastScanCoords.lat, lastScanCoords.lng,
+        location.lat, location.lng
+      );
+      if (distanceMoved < 15) return; 
     }
-  }, [location?.lat, location?.lng, isDemoMode]);
+
+    setDbLoading(true);
+    setLastScanCoords({ lat: location.lat, lng: location.lng });
+
+    try {
+      const latBound = 1500 / 111000; 
+      const lngBound = 1500 / (111000 * Math.cos(location.lat * Math.PI / 180));
+
+      const minLat = location.lat - latBound;
+      const maxLat = location.lat + latBound;
+      const minLng = location.lng - lngBound;
+      const maxLng = location.lng + lngBound;
+
+      const results: any[] = localDb.getAllSync(
+        `SELECT * FROM local_checkpoints 
+          WHERE latitude BETWEEN ? AND ? 
+          AND longitude BETWEEN ? AND ?`,
+        [minLat, maxLat, minLng, maxLng]
+      );
+
+      // Clean mapping sequence with bulletproof fallbacks to prevent undefined references
+      const mappedOlis: EnrichedZone[] = (results || [])
+        .map((row: any, idx: number) => {
+          if (!row) return null;
+
+          const distance = computeFallbackDistance(
+            location.lat, location.lng, 
+            row.latitude || 0, row.longitude || 0
+          );
+
+          const tier = (row.rarity || 'common').toLowerCase();
+          let prefix = 'Koodal';
+
+          if (tier === 'uncommon') prefix = 'Vaigai';
+          else if (tier === 'rare') prefix = 'Sangam';
+          else if (tier === 'legendary') prefix = 'Pandiyan';
+
+          const validStreet = row.street_name || null;
+          const stylizedName = validStreet 
+            ? `${prefix} ${tier === 'legendary' ? 'Oli' : 'Aura'} @ ${validStreet}`
+            : row.name || `Aura Target ${idx}`;
+
+          // Structural protection safeguard matching types
+          const safeIdStr = row.id ? String(row.id) : `local_point_${idx}_${Date.now()}`;
+
+          return {
+            id: safeIdStr, 
+            name: stylizedName,
+            lat: Number(row.latitude || 0),
+            lng: Number(row.longitude || 0),
+            emoji: row.emoji || '✨',
+            rarity: (row.rarity || 'common') as RarityTier, 
+            description: row.description || 'Secure active grid checkpoint mapping signal routes.',
+            isSurging: tier === 'legendary',
+            distanceMetres: distance,
+            // Fixed double string suffix layout bug ("away away right now")
+            distanceLabel: distance > 1000 
+              ? `${(distance / 1000).toFixed(1)}km away` 
+              : `${Math.round(distance)}m away`
+          };
+        })
+        .filter((z): z is EnrichedZone => z !== null)
+        .sort((a, b) => a.distanceMetres - b.distanceMetres);
+
+      setDbZones(mappedOlis);
+
+      if (mappedOlis && mappedOlis.length > 0) {
+        syncNearbyGeofences(mappedOlis);
+      }
+    } catch (err) {
+      console.error("🚨 Localized radar database scanning failed:", err);
+    } finally {
+      setDbLoading(false);
+    }
+  };
+
+  if (!isDemoMode) {
+    scanLocalPerimeter();
+  }
+}, [location?.lat, location?.lng, isDemoMode]);
 
   async function handleTraceAura(zone: EnrichedZone) {
     if (!location) return;
     try {
       const path = await fetchAuraTrail(location.lat, location.lng, zone.lat, zone.lng);
-      if (path && webViewRef.current) {
+      
+      if (path && path.length > 0 && webViewRef.current) {
         webViewRef.current.postMessage(JSON.stringify({
           type: 'RENDER_TRAIL',
           coordinates: path
         }));
+        return;
       }
     } catch (err) {
-      console.warn("Path Tracing Failed: ", err);
+      console.warn("⚠️ Routing API limited or offline. Falling back to straight line mapping.");
+    }
+
+    if (webViewRef.current) {
+      const directLine = [
+        [location.lat, location.lng],
+        [zone.lat, zone.lng]
+      ];
+      webViewRef.current.postMessage(JSON.stringify({
+        type: 'RENDER_TRAIL',
+        coordinates: directLine
+      }));
     }
   }
 
   function handleClearTrail() {
     setIsAttuning(false);
     if (webViewRef.current) {
-      // 1. Clear any multi-point router lines
       webViewRef.current.postMessage(JSON.stringify({
         type: 'RENDER_TRAIL',
         coordinates: []
       }));
 
-      // 2. Clear the direct straight line marker path explicitly from the map
       const clearLineJs = `
         if (typeof map !== 'undefined' && window.currentTrail) {
           map.removeLayer(window.currentTrail);
@@ -554,23 +739,6 @@ export default function MapScreen({
       console.warn("WebView Message Error:", err);
     }
   };
-
-  const handleRealZoneCollected = useCallback((zoneId: string) => {
-    onZoneVisited?.(zoneId);
-    recordVisit();
-  }, [onZoneVisited, recordVisit]);
-
-  const sortedZones = [...zones].sort((a, b) => {
-    if (a.isSurging && !b.isSurging) return -1;
-    if (!a.isSurging && b.isSurging) return 1;
-    return a.distanceMetres - b.distanceMetres;
-  });
-
-  const unvisitedRealZones = sortedZones.filter(z => !collectedZoneIds.includes(z.id));
-  const closestTarget = unvisitedRealZones[0] || sortedZones[0]; 
-  const isTargetInRange = location && closestTarget && closestTarget.lat && closestTarget.lng && canCollect(
-    location.lat, location.lng, closestTarget.lat, closestTarget.lng
-  );
 
   function handleExplorePress() {
     if (!location) return;
@@ -788,56 +956,112 @@ if (message.type === 'CLAIM_PULSE') {
     </html>
   `;
 
-  return (
-    <SafeAreaView style={s.safe}>
-      <View style={s.topBar}>
-        <Text style={s.brand}>NAADU</Text>
-        <View style={s.topRight}>
-          <View style={s.oliPill}>
-            <Text style={s.oliStar}>✦</Text>
-            <Text style={s.oliCount}>{exploration.olisFound} Oli</Text>
-          </View>
-        </View>
-      </View>
-
-      <View style={s.controlBanner}>
-        <View style={s.modeLabelGroup}>
-          <Text style={s.modeTitle}>{isDemoMode ? "DEMO WALK MODE" : "REAL WORLD MAP MODE"}</Text>
-          <Text style={s.modeSub}>
-            {isDemoMode ? "Simulates local indoor paces" : "Tracks real landmarks in your surroundings"}
+ // =================================================================
+// 🎨 JSX INTERFACE RENDERING HUB (FIXED LAYOUT)
+// =================================================================
+return (
+  <SafeAreaView style={[s.safe, { flex: 1, backgroundColor: '#0C0F14' }]}>
+    {/* 1. TOP HEADER BANNER */}
+    <View style={s.topBar}>
+      <Text style={s.brand}>NAADU</Text>
+      <View style={s.topRight}>
+        <View style={s.oliPill}>
+          <Text style={s.oliStar}>✦</Text>
+          <Text style={s.oliCount}>
+            {isDemoMode ? `${demoAbsorbedCount} / ${DEMO_TOTAL_STEPS}` : `${realWorldAbsorbedCount}`} Oli
           </Text>
         </View>
-        <Switch
-          value={!isDemoMode}
-          onValueChange={(value) => {
-            setIsDemoMode(!value);
-            exploration.resetExplore(); 
-          }}
-          trackColor={{ false: '#333', true: Colors.gold + '50' }}
-          thumbColor={!isDemoMode ? Colors.gold : '#aaa'}
-        />
       </View>
+    </View>
 
-      <View style={[s.radarBar, (isTargetInRange && !isDemoMode) ? s.radarBarActive : undefined]}>
-        <Text style={[s.radarPulseDot, (isTargetInRange && !isDemoMode) ? s.radarPulseDotActive : undefined]}>●</Text>
-        <Text style={s.radarText}>
-          {isDemoMode ? (
-            <Text style={{ color: Colors.gold }}>✦ Demo Engine active · Walk inside room to trace signals</Text>
-          ) : !closestTarget ? (
-            <Text style={{ color: Colors.fg2 }}>Mapping local spatial lines...</Text>
-          ) : isTargetInRange ? (
-            <Text style={{ color: Colors.cyan, fontWeight: '700' }}>
-              🎯 Arrived! You are inside {closestTarget.name} — Collect now!
-            </Text>
-          ) : (
-            <Text style={{ color: Colors.fg }}>
-              📍 Next Spot: <Text style={{ fontWeight: '600', color: Colors.gold }}>{closestTarget.name}</Text> is {closestTarget.distanceLabel}
-            </Text>
-          )}
+    {/* 2. MODE CONTROLLER SWITCH */}
+    <View style={s.controlBanner}>
+      <View style={s.modeLabelGroup}>
+        <Text style={s.modeTitle}>{isDemoMode ? "DEMO WALK MODE" : "REAL WORLD MAP MODE"}</Text>
+        <Text style={s.modeSub}>
+          {isDemoMode ? "Simulates local indoor paces" : "Tracks real landmarks in your surroundings"}
         </Text>
       </View>
+      
+      <Switch
+        value={!isDemoMode}
+        onValueChange={(value) => {
+          setIsDemoMode(!value);
+          exploration.resetExplore(); 
+        }}
+        trackColor={{ false: '#333', true: Colors.gold + '50' }}
+        thumbColor={!isDemoMode ? Colors.gold : '#aaa'}
+      />
+    </View>
 
-      <View style={s.mapWrap}>
+    {/* 3. HORIZONTAL RANGE FILTER DOCK */}
+    <View style={{ paddingVertical: 10, backgroundColor: '#0C0F14', borderBottomWidth: 1, borderColor: '#1F293D', zIndex: 10 }}>
+      <ScrollView 
+        horizontal 
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={{ paddingHorizontal: 14, flexDirection: 'row', gap: 8 }}
+      >
+        {[
+          { id: 'ALL', label: '🌐 All Auras', rangeText: 'Global View' },
+          { id: 'V_NEARBY', label: '⚡ Ultra Close', rangeText: '≤ 150m' },
+          { id: 'NEARBY', label: '👟 Walking', rangeText: '150m - 500m' },
+          { id: 'FAR', label: '🚴 Neighborhood', rangeText: '500m - 1.5km' },
+          { id: 'EXTREME', label: '🔭 Horizon', rangeText: '> 1.5km' },
+        ].map((opt) => {
+          const isSelected = activeRange === opt.id;
+          return (
+            <TouchableOpacity
+              key={opt.id}
+              activeOpacity={0.85}
+              style={{
+                backgroundColor: isSelected ? '#4E54C8' : '#141923',
+                paddingVertical: 8,
+                paddingHorizontal: 14,
+                borderRadius: 12,
+                borderWidth: 1,
+                borderColor: isSelected ? '#7F84EC' : '#222B3E',
+                alignItems: 'center',
+                justifyContent: 'center',
+                minWidth: 105,
+              }}
+              onPress={() => setActiveRange(opt.id as any)}
+            >
+              <Text style={{ color: isSelected ? '#FFFFFF' : '#94A3B8', fontSize: 13, fontWeight: '700' }}>
+                {opt.label}
+              </Text>
+              <Text style={{ color: isSelected ? '#CBD5E1' : '#64748B', fontSize: 10, marginTop: 2 }}>
+                {opt.rangeText}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </ScrollView>
+    </View>
+
+    {/* 4. RADAR PROXIMITY HUD STRIP */}
+    <View style={[s.radarBar, (isTargetInRange && !isDemoMode) ? s.radarBarActive : undefined]}>
+      <Text style={[s.radarPulseDot, (isTargetInRange && !isDemoMode) ? s.radarPulseDotActive : undefined]}>●</Text>
+      <Text style={s.radarText}>
+        {isDemoMode ? (
+          <Text style={{ color: Colors.gold }}>✦ Demo Engine active · Walk inside room to trace signals</Text>
+        ) : !closestTarget || closestTarget.id === 'fallback_idle' ? (
+          <Text style={{ color: Colors.fg2 }}>Mapping local spatial lines...</Text>
+        ) : isTargetInRange ? (
+          <Text style={{ color: Colors.cyan, fontWeight: '700' }}>
+            🎯 Arrived! You are inside {closestTarget.name} — Collect now!
+          </Text>
+        ) : (
+          <Text style={{ color: Colors.fg }}>
+            📍 Next Spot: <Text style={{ fontWeight: '600', color: Colors.gold }}>{closestTarget.name}</Text> is {closestTarget.distanceLabel}
+          </Text>
+        )}
+      </Text>
+    </View>
+
+    {/* MAIN CONTENT WRAPPER */}
+    <View style={{ flex: 1 }}>
+      {/* 5. HARDWARE LEAFLET GEOLOCATION CANVAS VIEW */}
+      <View style={[s.mapWrap, { height: '55%' }]}>
         {location ? (
           <WebView
             ref={webViewRef}
@@ -862,7 +1086,6 @@ if (message.type === 'CLAIM_PULSE') {
           pointerEvents="none"
         />
 
-        {/* Persistent Attune Overlay HUD Banner */}
         {isAttuning && (
           <View style={s.attuneHUD} pointerEvents="box-none">
             <View style={s.attuneCard}>
@@ -872,11 +1095,7 @@ if (message.type === 'CLAIM_PULSE') {
                   Attuning to <Text style={{ color: Colors.gold, fontWeight: '700' }}>{selectedZone?.name || 'Spot'}</Text>
                 </Text>
               </View>
-              <TouchableOpacity 
-                style={s.attuneCloseBtn} 
-                activeOpacity={0.7} 
-                onPress={handleClearTrail}
-              >
+              <TouchableOpacity style={s.attuneCloseBtn} activeOpacity={0.7} onPress={handleClearTrail}>
                 <Text style={s.attuneCloseText}>× Close Guide</Text>
               </TouchableOpacity>
             </View>
@@ -887,131 +1106,205 @@ if (message.type === 'CLAIM_PULSE') {
           <ExploreButton
             state={exploration.state}
             progress={exploration.progress}
-            olisFound={exploration.olisFound}
-            betaTarget={exploration.betaTarget}
+            olisFound={demoAbsorbedCount}
+            betaTarget={DEMO_TOTAL_STEPS}
             onPress={handleExplorePress}
           />
         )}
       </View>
 
-      {!isDemoMode ? (
-        <>
-          <Text style={s.sectionLabel}>REAL SURROUNDING CHECKPOINTS</Text>
-          <ScrollView 
-            style={s.zoneList} 
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={{ paddingBottom: 40 }}
-          >
-            {loading ? (
-              <ActivityIndicator color={Colors.gold} style={{ marginTop: 24 }} />
-            ) : sortedZones.length === 0 ? (
-              <Text style={s.emptyText}>Scanning coordinates... Walk further out to sync hubs.</Text>
-            ) : (
-              sortedZones.map((zone) => {
-                const isCollected = collectedZoneIds.includes(zone.id);
-                return (
-                  <TouchableOpacity key={zone.id}
-                    style={[s.zoneRow, isCollected && s.zoneRowDone]}
-                    onPress={() => openZone(zone.id)}>
-                    <Text style={s.zrEmoji}>{zone.emoji}</Text>
-                    <View style={s.zrInfo}>
-                      <Text style={s.zrName}>{zone.name}</Text>
-                      <Text style={s.zrDist}>
-                        {zone.distanceLabel}
-                        {isCollected ? ' · Visited ✓' : ' · Walk here to unlock'}
-                      </Text>
-                    </View>
-                    {isCollected && <Text style={s.checkIcon}>✓</Text>}
-                  </TouchableOpacity>
-                );
-              })
-            )}
-          </ScrollView>
-        </>
-      ) : (
-        <View style={s.demoPromptContainer}>
-          <Text style={s.demoPromptText}>
-            Exploring via Demo Walk Mode. Trigger room steps on the map button to aggregate Oli points or flip the switch above to explore your actual city lanes!
-          </Text>
-        </View>
-      )}
-
-      <ZoneSheet
-        zone={selectedZone}
-        userLocation={location}
-        open={sheetOpen} 
-        isAlreadyCollected={selectedZone ? collectedZoneIds.includes(selectedZone.id) : false} 
-        onClose={handleCloseSheet}
-        onCollect={(zoneId) => {
-          if (location && selectedZone?.lat && selectedZone?.lng) {
-            const isPhysicallyHere = canCollect(location.lat, location.lng, selectedZone.lat, selectedZone.lng);
+      {/* 6. FIXED SUB-PANEL: SMOOTH INDEPENDENT LIST VIEWPORT */}
+      <View style={{ height: '45%', backgroundColor: '#0C0F14' }}>
+        {!isDemoMode ? (
+          <>
+            <Text style={[s.sectionLabel, { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 6, fontSize: 11, letterSpacing: 1 }]}>
+              REAL SURROUNDING CHECKPOINTS
+            </Text>
             
-            if (isPhysicallyHere) {
-              console.log("🔒 Proximity match! Processing real collect transaction:", zoneId);
-              handleRealZoneCollected(zoneId);
-            } else {
-              console.warn("⚠️ Transaction Rejected: Out of bounds.");
-            }
-          }
-        }}
-        onProgressSync={(payload: ProgressPayload) => {
-          console.log("Progress synced:", payload);
-        }}
-        onTracePath={(targetZone) => {
-          if (targetZone?.lat && targetZone?.lng && webViewRef.current) {
-            setSheetOpen(false);
-            setIsAttuning(true); 
-            
-            const injectJs = `
-              if (typeof map !== 'undefined') {
-                var userLatLng = typeof userMarker !== 'undefined' ? userMarker.getLatLng() : map.getCenter();
-                var targetLatLng = [${targetZone.lat}, ${targetZone.lng}];
-                if (window.currentTrail) { map.removeLayer(window.currentTrail); }
-                
-                window.currentTrail = L.polyline([userLatLng, targetLatLng], {
-                  color: '#f0c040',
-                  weight: 4,
-                  opacity: 0.8,
-                  dashArray: '8, 12',
-                  className: 'aura-trail-pulse'
-                }).addTo(map);
-                
-                map.flyToBounds([userLatLng, targetLatLng], {
-                  padding: [60, 60],
-                  duration: 1.2,
-                  easeLinearity: 0.25
-                });
-              }
-              true;
-            `;
-            webViewRef.current.injectJavaScript(injectJs);
-          }
-        }}
-      />
+            <ScrollView 
+              style={{ flex: 1, paddingHorizontal: 16 }} 
+              showsVerticalScrollIndicator={true}
+              contentContainerStyle={{ paddingBottom: 32 }}
+            >
+              {loading ? (
+                <ActivityIndicator color={Colors.gold} style={{ marginTop: 24 }} />
+              ) : sortedZones.length === 0 ? (
+                <Text style={s.emptyText}>Scanning coordinates... Walk further out to sync hubs.</Text>
+              ) : (
+                sortedZones.map((item) => {
+                  if (!item || !item.id) return null;
+                  
+                  // Structural safety alignment check against remote collections string arrays
+                  const safeCollectedIds = (collectedZoneIds || []).map(id => id?.toString().trim());
+                  const isCollectedAlready = safeCollectedIds.includes(item.id.toString().trim());
+                  
+                  // Explicit verification via target matching checks
+                  const isWithinClaimRadius = location?.lat && location?.lng && 
+                    canCollect(location.lat, location.lng, item.lat, item.lng);
+                  
+                  const tier = (item.rarity || 'common').toLowerCase();
+                  const badgeColors: Record<string, string> = {
+                    common: '#64748B',
+                    uncommon: '#3B82F6',
+                    rare: '#A855F7',
+                    legendary: '#EAB308'
+                  };
 
-      <SurgeModal
-        zone={surgingZone}
-        open={surgeOpen}
-        onClose={() => setSurgeOpen(false)}
-        onGo={() => { setSurgeOpen(false); if (surgingZone) openZone(surgingZone.id); }}
-      />
+                  return (
+                    <TouchableOpacity 
+                      key={item.id}
+                      activeOpacity={0.9}
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        backgroundColor: item.isSurging ? '#1A1813' : '#141923',
+                        borderRadius: 16,
+                        padding: 14,
+                        marginBottom: 12,
+                        borderWidth: 1,
+                        borderColor: item.isSurging ? '#EAB308' : '#1E293B',
+                        opacity: isCollectedAlready ? 0.6 : 1,
+                      }}
+                      onPress={() => {
+                        if (isWithinClaimRadius && !isCollectedAlready && !isProcessingClaim) {
+                          setOliVisible(true);
+                          setShowNativePulse(true);
+                          triggerParticleBurst();
+                          handleRealZoneCollected(item.id);
+                        } else {
+                          setSelectedZone(item);
+                          setSheetOpen(true);
+                        }
+                      }}
+                    >
+                      <Text style={{ fontSize: 26, marginRight: 14 }}>{item.emoji}</Text>
+                      
+                      <View style={{ flex: 1, justifyContent: 'center' }}>
+                        <Text style={{ color: '#F8FAFC', fontSize: 15, fontWeight: '600', marginBottom: 4 }} numberOfLines={1}>
+                          {item.name}
+                        </Text>
+                        <Text style={{ 
+                          fontSize: 12, 
+                          color: isWithinClaimRadius && !isCollectedAlready ? '#4ADE80' : '#94A3B8', 
+                          fontWeight: isWithinClaimRadius && !isCollectedAlready ? '700' : '400' 
+                        }}>
+                          {isCollectedAlready 
+                            ? "✨ Aura Collected" 
+                            : isWithinClaimRadius 
+                              ? "🎁 Near enough! Tap to Claim Aura!" 
+                              : item.distanceLabel}
+                        </Text>
+                      </View>
 
-      <OliClaimedScreen
-        visible={oliVisible}
-        olisFound={exploration.olisFound}
-        betaTarget={exploration.betaTarget}
-        nearestZone={closestTarget ? {
-          name: closestTarget.name,
-          emoji: closestTarget.emoji,
-          rarity: closestTarget.rarity,
-          distanceLabel: closestTarget.distanceLabel,
-          description: closestTarget.description,
-        } : null}
-        onContinue={handleOliContinue}
-        onGoOutside={handleGoOutside}
-      />
-    </SafeAreaView>
-  );
+                      <View style={{
+                        paddingHorizontal: 8,
+                        paddingVertical: 4,
+                        borderRadius: 8,
+                        marginLeft: 8,
+                        backgroundColor: badgeColors[tier] || '#64748B'
+                      }}>
+                        <Text style={{ fontSize: 10, fontWeight: '800', color: '#FFFFFF' }}>
+                          {item.rarity.toUpperCase()}
+                        </Text>
+                      </View>
+                    </TouchableOpacity>
+                  );
+                })
+              )}
+            </ScrollView>
+          </>
+        ) : (
+          <View style={[s.demoPromptContainer, { padding: 20 }]}>
+            <Text style={s.demoPromptText}>
+              Exploring via Demo Walk Mode. Trigger room steps on the map button to aggregate Oli points or flip the switch above to explore your actual city lanes!
+            </Text>
+          </View>
+        )}
+      </View>
+    </View>
+
+    {/* PERSISTENT TRANSACTIONS MODALS */}
+    <ZoneSheet
+      zone={selectedZone}
+      userLocation={location}
+      open={sheetOpen} 
+      isAlreadyCollected={selectedZone ? (collectedZoneIds || []).map(id => id?.toString().trim()).includes(selectedZone.id.toString().trim()) : false} 
+      onClose={handleCloseSheet}
+      onCollect={(zoneId) => {
+        if (location && selectedZone?.lat && selectedZone?.lng && !isProcessingClaim) {
+          if (canCollect(location.lat, location.lng, selectedZone.lat, selectedZone.lng)) {
+            setOliVisible(true);
+            setShowNativePulse(true);
+            triggerParticleBurst();
+            handleRealZoneCollected(zoneId);
+          } else {
+            console.warn("⚠️ Transaction Rejected: Out of bounds.");
+          }
+        }
+      }}
+      onProgressSync={(payload: ProgressPayload) => { console.log("Progress synced:", payload); }}
+      onTracePath={(targetZone) => {
+  if (targetZone?.lat && targetZone?.lng && webViewRef.current) {
+    setSheetOpen(false);
+    setIsAttuning(true); 
+
+    // Safe number formatting to ensure Leaflet doesn't break
+    const targetLat = Number(targetZone.lat);
+    const targetLng = Number(targetZone.lng);
+
+    const injectJs = `
+      if (typeof map !== 'undefined') {
+        var userLatLng = typeof userMarker !== 'undefined' ? userMarker.getLatLng() : map.getCenter();
+        var targetLatLng = [${targetLat}, ${targetLng}];
+        
+        if (window.currentTrail) { map.removeLayer(window.currentTrail); }
+        
+        // 🌟 Hardcoded color fallback so it shows up instantly without CSS styling requirements
+        window.currentTrail = L.polyline([userLatLng, targetLatLng], {
+          color: '#EAB308', 
+          weight: 5, 
+          opacity: 0.9, 
+          dashArray: '10, 15',
+          interactive: false
+        }).addTo(map);
+        
+        map.flyToBounds([userLatLng, targetLatLng], { padding: [50, 50], duration: 1.2 });
+      }
+      true;
+    `;
+    webViewRef.current.injectJavaScript(injectJs);
+  }
+}}
+    />
+
+    <SurgeModal
+      zone={surgingZone}
+      open={surgeOpen}
+      onClose={() => setSurgeOpen(false)}
+      onGo={() => { setSurgeOpen(false); if (surgingZone) openZone(surgingZone.id); }}
+    />
+
+    <OliClaimedScreen
+  visible={oliVisible}
+  olisFound={isDemoMode ? demoAbsorbedCount : realWorldAbsorbedCount}
+  betaTarget={isDemoMode ? DEMO_TOTAL_STEPS : 0}
+
+  // 🌟 Changed to look at justCollectedZone
+  nearestZone={justCollectedZone ? {
+    name: justCollectedZone.name,
+    emoji: justCollectedZone.emoji,
+    rarity: justCollectedZone.rarity,
+    distanceLabel: `${Math.round(justCollectedZone.distanceMetres || 0)}m away`,
+    description: justCollectedZone.description || '',
+  } : null}
+  onContinue={() => {
+    setJustCollectedZone(null); // Clear it when closing the popup
+    handleOliContinue();
+  }}
+  onGoOutside={handleGoOutside}
+/>
+  </SafeAreaView>
+);
 }
 
 const s = StyleSheet.create({

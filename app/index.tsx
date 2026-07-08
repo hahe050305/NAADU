@@ -11,10 +11,11 @@ import CollectionScreen  from '../src/screens/CollectionScreen';
 import LeaderboardScreen from '../src/screens/LeaderboardScreen';
 import ProfileScreen     from '../src/screens/ProfileScreen';
 import { Colors }        from '../src/constants/theme';
+import { OliProvider, useOli } from '../src/screens/OliContext'; 
 
 import * as TaskManager from 'expo-task-manager';
 import * as Notifications from 'expo-notifications';
-import * as Location from 'expo-location'; // Added missing Location import to resolve task evaluation references
+import * as Location from 'expo-location'; 
 
 const GEOFENCE_TASK_NAME = 'BACKGROUND_OLI_RADAR';
 let lastNotificationTime = 0;
@@ -23,9 +24,7 @@ const COOLDOWN_MS = 10 * 60 * 1000;
 type AppFlow = 'loading' | 'onboarding' | 'login' | 'app';
 
 export interface PlayerState {
-  name:             string;
-  totalOli:         number;
-  collectedZoneIds: string[];
+  name: string;
 }
 
 const Tab = createBottomTabNavigator();
@@ -38,42 +37,47 @@ function TabIcon({ emoji, focused }: { emoji: string; focused: boolean }) {
   );
 }
 
-// ── Typed wrapper screens (With Type Bypass Assertions) ───────────────────────
-// We cast the components to 'any' inline during invocation to prevent TypeScript 
-// from matching properties against un-exported screen interfaces.
+// ── Typed wrapper screens (Connected to Global Context Source) ───────────────────────
 
-function MapTab({ player, onPlayerUpdate }: { player: PlayerState; onPlayerUpdate: (p: PlayerState) => void }) {
+function MapTab({ player }: { player: PlayerState }) {
   const MapElement = MapScreen as any;
+  const { collectedZoneIds, claimAura } = useOli();
+
   return (
     <MapElement
       playerName={player.name}
-      collectedZoneIds={player.collectedZoneIds}
-      onOliCollected={(totalOli: number) =>
-        onPlayerUpdate({ ...player, totalOli })
-      }
-      onZoneVisited={(zoneId: string) => {
-        if (!player.collectedZoneIds.includes(zoneId)) {
-          onPlayerUpdate({
-            ...player,
-            collectedZoneIds: [...player.collectedZoneIds, zoneId],
-          });
-        }
+      collectedZoneIds={collectedZoneIds}
+      onOliCollected={() => {}} // Derived dynamically from Context now
+      onZoneVisited={(zone: any) => {
+        claimAura(zone);
       }}
     />
   );
 }
 
-function AurasTab({ player }: { player: PlayerState }) {
+function AurasTab() {
   const CollectionElement = CollectionScreen as any;
-  return <CollectionElement collectedZoneIds={player.collectedZoneIds} />;
+  const { collectedZoneIds, collectedZones, totalOliCount, rareCount, legendaryCount } = useOli();
+  
+  return (
+    <CollectionElement 
+      collectedZoneIds={collectedZoneIds} 
+      collectedZones={collectedZones}
+      totalOliCount={totalOliCount}
+      rareCount={rareCount}
+      legendaryCount={legendaryCount}
+    />
+  );
 }
 
 function BoardTab({ player }: { player: PlayerState }) {
   const LeaderboardElement = LeaderboardScreen as any;
+  const { totalOliCount } = useOli();
+
   return (
     <LeaderboardElement
       playerName={player.name}
-      oliCount={player.totalOli}
+      oliCount={totalOliCount}
       otherPlayers={[]}
     />
   );
@@ -81,23 +85,19 @@ function BoardTab({ player }: { player: PlayerState }) {
 
 function YouTab({ player }: { player: PlayerState }) {
   const ProfileElement = ProfileScreen as any;
+  const { totalOliCount, collectedZoneIds } = useOli();
+
   return (
     <ProfileElement
       playerName={player.name}
-      oliCount={player.totalOli}
-      zonesVisited={player.collectedZoneIds.length}
+      oliCount={totalOliCount}
+      zonesVisited={collectedZoneIds.length}
     />
   );
 }
 
 // ── Main app with bottom tabs ──────────────────────────────────
-function MainApp({
-  player,
-  onPlayerUpdate,
-}: {
-  player: PlayerState;
-  onPlayerUpdate: (p: PlayerState) => void;
-}) {
+function MainApp({ player }: { player: PlayerState }) {
   const insets = useSafeAreaInsets();
 
   return (
@@ -127,14 +127,14 @@ function MainApp({
         name="Map"
         options={{ tabBarIcon: ({ focused }) => <TabIcon emoji="🗺️" focused={focused} /> }}
       >
-        {() => <MapTab player={player} onPlayerUpdate={onPlayerUpdate} />}
+        {() => <MapTab player={player} />}
       </Tab.Screen>
 
       <Tab.Screen
         name="Auras"
         options={{ tabBarIcon: ({ focused }) => <TabIcon emoji="💎" focused={focused} /> }}
       >
-        {() => <AurasTab player={player} />}
+        {() => <AurasTab />}
       </Tab.Screen>
 
       <Tab.Screen
@@ -154,13 +154,19 @@ function MainApp({
   );
 }
 
-// ── Root index ─────────────────────────────────────────────────
+// ── Root index wrapper containing context ───────────────────────
 export default function Index() {
+  return (
+    <OliProvider>
+      <AppNavigationShell />
+    </OliProvider>
+  );
+}
+
+function AppNavigationShell() {
   const [flow, setFlow]     = useState<AppFlow>('loading');
   const [player, setPlayer] = useState<PlayerState>({
-    name:              'Explorer',
-    totalOli:          0,
-    collectedZoneIds: [],
+    name: 'Explorer',
   });
 
   useEffect(() => { checkFirstLaunch(); }, []);
@@ -171,7 +177,7 @@ export default function Index() {
     const name     = await AsyncStorage.getItem('player_name');
 
     if (playerId && name) {
-      setPlayer(p => ({ ...p, name }));
+      setPlayer({ name });
       setFlow('app');
     } else if (seen) {
       setFlow('login');
@@ -188,12 +194,8 @@ export default function Index() {
   async function handleLoginSuccess(uid: string, name: string) {
     await AsyncStorage.setItem('player_id', uid);
     await AsyncStorage.setItem('player_name', name);
-    setPlayer(p => ({ ...p, name }));
+    setPlayer({ name });
     setFlow('app');
-  }
-
-  function handlePlayerUpdate(updated: PlayerState) {
-    setPlayer(updated);
   }
 
   if (flow === 'loading') {
@@ -209,7 +211,7 @@ export default function Index() {
 
   if (flow === 'onboarding') return <OnboardingScreen onDone={handleOnboardingDone} />;
   if (flow === 'login')      return <LoginScreen onLoginSuccess={handleLoginSuccess} />;
-  return <MainApp player={player} onPlayerUpdate={handlePlayerUpdate} />;
+  return <MainApp player={player} />;
 }
 
 // ── Background Subsystem Specifications ────────────────────────
