@@ -46,7 +46,10 @@ function computeFallbackDistance(lat1: number, lon1: number, lat2: number, lon2:
     Math.sin(dLat/2) * Math.sin(dLat/2) +
     Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLon/2) * Math.sin(dLon/2);
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
-  return R * c;
+  
+  // 🌟 FIX: Wrap the final meter calculation in Math.round() 
+  // to eliminate floating-point decimals at the absolute source!
+  return Math.round(R * c);
 }
 
 const FILTER_OPTIONS = [
@@ -450,16 +453,21 @@ export default function MapScreen({
 
   // Prevent initial surge notifications from stacking on top of an active claim event
 useEffect(() => {
-  // 🛡️ Yield rendering thread if a claim is actively popping up or processing
+  // 🛡️ Guard 1: Yield thread if screen layout is currently open or processing locks are active
   if (oliVisible || isProcessingClaim) return; 
+
+  // 🛡️ Guard 2: Prevent initial boot triggers if your zone arrays are empty or still hydration checking
+  if (!zones || zones.length === 0) return;
 
   const surging = zones.find(z => z && z.isSurging);
   
-  // Only trigger the surge state machine if the zone is valid and NOT already collected
   if (surging && !surgingZone) {
     const surgingIdStr = surging.id ? surging.id.toString().trim() : '';
     
-    // Check against your context's collection list to prevent accidental historical pops
+    // Safety verification: Ensure id string exists to prevent accidental blank/fallback matches
+    if (!surgingIdStr || surgingIdStr === 'fallback_idle') return;
+
+    // Check against context collection tracking arrays
     if (collectedZoneIds && collectedZoneIds.includes(surgingIdStr)) {
       console.log(`ℹ️ Surging check bypassed: Zone ${surgingIdStr} already registered as collected.`);
       return;

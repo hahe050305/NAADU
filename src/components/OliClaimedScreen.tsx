@@ -148,8 +148,10 @@ const justFinishedBeta = betaTarget > 0 && olisFound >= betaTarget;
                   <Text style={s.zoneEmoji}>{nearestZone.emoji}</Text>
                   <View style={{ flex: 1 }}>
                     <Text style={s.zoneDistLabel}>
-                      {nearestZone.distanceLabel}
-                    </Text>
+                      {typeof nearestZone.distanceLabel === 'number' 
+                        ? `${Math.round(nearestZone.distanceLabel)}m away` 
+                              : nearestZone.distanceLabel}
+                      </Text>
                     <Text style={s.zoneName}>{nearestZone.name}</Text>
                     <Text style={s.zoneRarity}>
                       {nearestZone.rarity.toUpperCase()} · Real Oli
@@ -190,9 +192,12 @@ const justFinishedBeta = betaTarget > 0 && olisFound >= betaTarget;
             ) : (
               <>
               
-                <Text style={s.countText}>
-                {nearestZone ? `${olisFound} Oli collected` : `${olisFound} of ${betaTarget} Oli absorbed`}
-                </Text>
+                {/* Dynamic Counter Layout Footer Line */}
+              <Text style={s.countText}>
+                  {nearestZone || betaTarget === 0
+                      ? `${olisFound} ${olisFound === 1 ? 'Oli' : 'Oli'} collected` 
+                  : `${olisFound} of ${betaTarget} Oli absorbed`}
+              </Text>
                 <TouchableOpacity style={s.btnGold} onPress={onContinue}>
                   <Text style={s.btnGoldText}>
                     {nearestZone ? 'DISMISS AURA' : 'FIND NEXT OLI'}
