@@ -17,7 +17,7 @@ interface NearestZone {
   name:        string;
   emoji:       string;
   rarity:      string;
-  distanceLabel: string;
+  distanceLabel: string | number; // Updated typing to accurately check numeric metrics
   description: string;
 }
 
@@ -30,7 +30,6 @@ interface Props {
   onGoOutside:  () => void;
 }
 
-// 24h countdown — set once when tutorial completes, persists across opens
 let tutorialCompleteTime: number | null = null;
 
 function useCountdown(active: boolean) {
@@ -63,9 +62,19 @@ export default function OliClaimedScreen({
   const scaleAnim = useRef(new Animated.Value(0)).current;
   const fadeAnim  = useRef(new Animated.Value(0)).current;
   const glowAnim  = useRef(new Animated.Value(0)).current;
-  // 🌟 Change your line to look like this:
-const justFinishedBeta = betaTarget > 0 && olisFound >= betaTarget;
+  
+  const justFinishedBeta = betaTarget > 0 && olisFound >= betaTarget;
   const countdown = useCountdown(justFinishedBeta && visible);
+
+  // 🛡️ Proximity Rule Check: Validate if a zone is within active target claiming boundary (<= 50 meters)
+  const isWithinClaimDistance = nearestZone 
+    ? (typeof nearestZone.distanceLabel === 'number' 
+        ? nearestZone.distanceLabel <= 50 
+        : parseFloat(nearestZone.distanceLabel) <= 50)
+    : false;
+
+  // Active zone flag updates to false if target is too far away
+  const activeValidZone = isWithinClaimDistance ? nearestZone : null;
 
   useEffect(() => {
     if (visible) {
@@ -104,29 +113,29 @@ const justFinishedBeta = betaTarget > 0 && olisFound >= betaTarget;
 
         <Animated.View style={[s.content, { transform: [{ scale: scaleAnim }] }]}>
 
-          <View style={[s.iconWrap, (justFinishedBeta || nearestZone) && s.iconWrapComplete]}>
-            <Text style={s.icon}>{justFinishedBeta ? '🌟' : (nearestZone ? '✨' : '✦')}</Text>
+          <View style={[s.iconWrap, (justFinishedBeta || activeValidZone) && s.iconWrapComplete]}>
+            <Text style={s.icon}>{justFinishedBeta ? '🌟' : (activeValidZone ? '✨' : '✦')}</Text>
           </View>
 
           {/* Dynamic Top Text Labels */}
           <Text style={s.statusLabel}>
             {justFinishedBeta 
               ? 'TUTORIAL COMPLETE' 
-              : (nearestZone ? `${nearestZone.rarity.toUpperCase()} AURA SYNCED` : 'OLI ABSORBED')}
+              : (activeValidZone ? `${activeValidZone.rarity.toUpperCase()} AURA SYNCED` : 'OLI ABSORBED')}
           </Text>
 
           <Text style={s.title}>
             {justFinishedBeta
               ? 'You understand\nhow it works'
-              : (nearestZone ? nearestZone.name : 'Your space\nis glowing')}
+              : (activeValidZone ? activeValidZone.name : 'Your space\nis glowing')}
           </Text>
 
           <Text style={s.tamil}>
             {justFinishedBeta ? 'மதுரையின் ஒளி உன்னில்' : 'உன் இடம் ஒளிர்கிறது'}
           </Text>
 
-          {/* Demo/Beta Progress Dots — Only show if we aren't displaying a real zone card */}
-          {!justFinishedBeta && !nearestZone && (
+          {/* Demo/Beta Progress Dots — Only show if we aren't displaying a valid zone card */}
+          {!justFinishedBeta && !activeValidZone && (
             <View style={s.dotsRow}>
               {Array.from({ length: betaTarget }).map((_, i) => (
                 <View key={i} style={[s.dot, i < olisFound && s.dotFilled]}>
@@ -141,30 +150,30 @@ const justFinishedBeta = betaTarget > 0 && olisFound >= betaTarget;
           {/* Core Content Body Section */}
           <View style={s.section}>
             
-            {/* Real World Zone Collection Card Display */}
-            {nearestZone && (
+            {/* Real World Zone Collection Card Display — strictly gated */}
+            {activeValidZone && (
               <View style={s.zoneCard}>
                 <View style={s.zoneCardTop}>
-                  <Text style={s.zoneEmoji}>{nearestZone.emoji}</Text>
+                  <Text style={s.zoneEmoji}>{activeValidZone.emoji}</Text>
                   <View style={{ flex: 1 }}>
                     <Text style={s.zoneDistLabel}>
-                      {typeof nearestZone.distanceLabel === 'number' 
-                        ? `${Math.round(nearestZone.distanceLabel)}m away` 
-                              : nearestZone.distanceLabel}
-                      </Text>
-                    <Text style={s.zoneName}>{nearestZone.name}</Text>
+                      {typeof activeValidZone.distanceLabel === 'number' 
+                        ? `${Math.round(activeValidZone.distanceLabel)}m away` 
+                        : activeValidZone.distanceLabel}
+                    </Text>
+                    <Text style={s.zoneName}>{activeValidZone.name}</Text>
                     <Text style={s.zoneRarity}>
-                      {nearestZone.rarity.toUpperCase()} · Real Oli
+                      {activeValidZone.rarity.toUpperCase()} · Real Oli
                     </Text>
                   </View>
                 </View>
-                {nearestZone.description ? (
-                  <Text style={s.zoneDesc}>{nearestZone.description}</Text>
+                {activeValidZone.description ? (
+                  <Text style={s.zoneDesc}>{activeValidZone.description}</Text>
                 ) : null}
               </View>
             )}
 
-            {/* Tutorial Elements: Only show if explicitly finishing tutorial setup */}
+            {/* Tutorial Elements */}
             {justFinishedBeta && (
               <>
                 <View style={s.countdownCard}>
@@ -191,16 +200,14 @@ const justFinishedBeta = betaTarget > 0 && olisFound >= betaTarget;
               </TouchableOpacity>
             ) : (
               <>
-              
-                {/* Dynamic Counter Layout Footer Line */}
-              <Text style={s.countText}>
-                  {nearestZone || betaTarget === 0
-                      ? `${olisFound} ${olisFound === 1 ? 'Oli' : 'Oli'} collected` 
-                  : `${olisFound} of ${betaTarget} Oli absorbed`}
-              </Text>
+                <Text style={s.countText}>
+                  {activeValidZone || betaTarget === 0
+                    ? `${olisFound} ${olisFound === 1 ? 'Oli' : 'Oli'} collected` 
+                    : `${olisFound} of ${betaTarget} Oli absorbed`}
+                </Text>
                 <TouchableOpacity style={s.btnGold} onPress={onContinue}>
                   <Text style={s.btnGoldText}>
-                    {nearestZone ? 'DISMISS AURA' : 'FIND NEXT OLI'}
+                    {activeValidZone ? 'DISMISS AURA' : 'FIND NEXT OLI'}
                   </Text>
                 </TouchableOpacity>
               </>

@@ -39,16 +39,32 @@ const localDb = SQLite.openDatabaseSync('oli_offline_grid.db');
 
 // Haversine formula backup helper if the database rpc returns 0 meters falsely
 function computeFallbackDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const R = 6371000; // meters
-  const dLat = (lat2 - lat1) * Math.PI / 180;
-  const dLon = (lon2 - lon1) * Math.PI / 180;
-  const a = 
-    Math.sin(dLat/2) * Math.sin(dLat/2) +
-    Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLon/2) * Math.sin(dLon/2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+  // 1. Defend against undefined/null inputs from raw GPS stream ticks
+  if (lat1 === undefined || lon1 === undefined || lat2 === undefined || lon2 === undefined) {
+    return Infinity; 
+  }
+
+  // 2. Short-circuit if coordinates match perfectly to save CPU execution cycles
+  if (lat1 === lat2 && lon1 === lon2) {
+    return 0;
+  }
+
+  const R = 6371000; // Earth's radius in meters
   
-  // 🌟 FIX: Wrap the final meter calculation in Math.round() 
-  // to eliminate floating-point decimals at the absolute source!
+  // Convert degrees to radians directly
+  const toRad = Math.PI / 180;
+  const dLat = (lat2 - lat1) * toRad;
+  const dLon = (lon2 - lon1) * toRad;
+  
+  const a = 
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(lat1 * toRad) * Math.cos(lat2 * toRad) * 
+    Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    
+  // 3. Floating-point precision guard for Math.sqrt(a) boundary anomalies
+  const safeA = Math.max(0, Math.min(1, a));
+  const c = 2 * Math.atan2(Math.sqrt(safeA), Math.sqrt(1 - safeA));
+  
   return Math.round(R * c);
 }
 
@@ -621,11 +637,12 @@ useEffect(() => {
       const mappedOlis: EnrichedZone[] = (results || [])
         .map((row: any, idx: number) => {
           if (!row) return null;
+// Guard: If the row doesn't have valid coordinates, skip calculating or set distance to Infinity
+const hasValidCoords = row.latitude !== undefined && row.latitude !== null && row.longitude !== undefined && row.longitude !== null;
 
-          const distance = computeFallbackDistance(
-            location.lat, location.lng, 
-            row.latitude || 0, row.longitude || 0
-          );
+          const distance = hasValidCoords
+  ? computeFallbackDistance(location.lat, location.lng, row.latitude, row.longitude)
+  : Infinity;
 
           const tier = (row.rarity || 'common').toLowerCase();
           let prefix = 'Koodal';
