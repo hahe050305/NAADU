@@ -86,16 +86,29 @@ A lightweight and customizable mapping experience optimized for exploration.
 
 ---
 
-# 🚧 Development Challenges
+## 🧩 Challenges Faced & Learnings
 
-Building a real-world exploration platform involved solving several engineering challenges, including continuous GPS tracking, background permissions, live synchronization, state management, and maintaining smooth performance during frequent location updates.
+Building NAADU involved solving several real-world challenges across mobile development, location tracking, and deployment.
 
-The final architecture prioritizes responsiveness, scalability, and efficient resource usage while keeping the gameplay experience seamless.
+### 🔧 Environment & Dependency Management
+- Migrated across Node.js and Expo SDK versions to maintain compatibility.
+- Resolved multiple package conflicts involving React Native, Expo modules, and native dependencies.
+- Learned the importance of maintaining a stable ecosystem between framework versions for a smoother testing.
 
----
+### 🗺️ Maps & Location System
+- Faced many rendering issues with native map libraries across Expo Go, debugging everytime made me confident to solve the issues myself.
+- Replaced unstable dependencies with a lightweight custom map approach, (Open Street Maps, Leaflet Maps)
+- Improved GPS reliability by filtering location drift, validating movement speed, and preventing false Oli claims and false initial GPS co-ordinate data's.
 
-# 💡 Vision
+### 📱 Mobile UI & Architecture
+- Fixed cross-platform UI issues such as safe-area handling, responsive layouts, and Android rendering differences, that led to crash many times during the testing phase.
+- Refactored navigation structure and improved TypeScript safety as the application scaled.
 
-NAADU explores the idea of turning ordinary neighborhoods into interactive playgrounds where movement itself becomes rewarding. Rather than creating a fictional world, it encourages players to rediscover the places they already live in.
+### 💾 State Management & Data Reliability
+- Resolved issues with progress persistence, duplicate states, and demo data.
+- Centralized user progress tracking to ensure accurate Oli collection and zone statistics.
+
+**Key Takeaway:**  
+NAADU's development journey involved continuous debugging, testing, and architectural improvements — transforming initial prototypes into a stable location-based exploration experience.
 
 ---
