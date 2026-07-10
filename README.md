@@ -109,6 +109,6 @@ Building NAADU involved solving several real-world challenges across mobile deve
 - Centralized user progress tracking to ensure accurate Oli collection and zone statistics.
 
 **Key Takeaway:**  
-NAADU's development journey involved continuous debugging, testing, and architectural improvements — transforming initial prototypes into a stable location-based exploration experience.
+NAADU's development journey involved **continuous debugging, testing, and architectural improvements** — transforming initial prototypes into a **stable location-based exploration experience**.
 
 ---
