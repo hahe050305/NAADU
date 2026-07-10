@@ -85,11 +85,18 @@ function getXPProgress(oliCount: number): number {
   return Math.min(100, Math.round(((oliCount - prev) / (next - prev)) * 100));
 }
 
-export default function ProfileScreen({ onLogout }: { onLogout?: () => void }) {
+interface ProfileProps {
+  playerName?: string;
+  onLogout?: () => void;
+}
+
+export default function ProfileScreen({ playerName, onLogout }: ProfileProps) {
   // 🛰️ Consume live values from the shared global core context
   const { totalOliCount, collectedZoneIds } = useOli();
   
-  const [username, setUsername] = useState<string>('Explorer_Unknown');
+  const [username, setUsername] = useState<string>(
+  playerName || 'Explorer'
+);
   const [loading, setLoading] = useState(true);
   
   // Customization States
@@ -101,37 +108,49 @@ export default function ProfileScreen({ onLogout }: { onLogout?: () => void }) {
   const haloRotate = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    async function loadLiveProfile() {
-      try {
-        const deviceId = Platform.OS === 'android' 
-          ? await Application.getAndroidId() 
-          : await Application.getIosIdForVendorAsync();
+  async function loadLiveProfile() {
+    try {
 
-        if (!deviceId) return;
+      // Priority 1: Name received from Login flow
+      if (playerName) {
+        setUsername(playerName);
+      }
 
-        const { data, error } = await supabase
+      // Priority 2: Try Supabase if available
+      const deviceId = Platform.OS === 'android'
+        ? await Application.getAndroidId()
+        : await Application.getIosIdForVendorAsync();
+
+      if (deviceId) {
+
+        const { data } = await supabase
           .from('user_profiles')
           .select('username')
           .eq('device_id', deviceId)
           .single();
 
-        if (data) {
+        // Only override if database actually has username
+        if (data?.username) {
           setUsername(data.username);
         }
-
-        // Synchronize initial background geofencing state check
-        const isTaskRunning = await TaskManager.isTaskRegisteredAsync('BACKGROUND_OLI_RADAR');
-        setRadarEnabled(isTaskRunning);
-
-      } catch (err) {
-        console.error("Profile Engine failed to pull:", err);
-      } finally {
-        setLoading(false);
       }
-    }
 
-    loadLiveProfile();
-  }, []);
+      const isTaskRunning =
+        await TaskManager.isTaskRegisteredAsync('BACKGROUND_OLI_RADAR');
+
+      setRadarEnabled(isTaskRunning);
+
+    } catch (err) {
+      console.error("Profile Engine failed to pull:", err);
+
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  loadLiveProfile();
+
+}, [playerName]);
 
   // Background Tracker Customization Trigger
   const toggleBackgroundRadar = async (value: boolean) => {

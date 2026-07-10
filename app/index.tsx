@@ -13,7 +13,7 @@ import ProfileScreen     from '../src/screens/ProfileScreen';
 import { Colors }        from '../src/constants/theme';
 import { OliProvider, useOli } from '../src/screens/OliContext'; 
 
-import * as TaskManager from 'expo-task-manager';
+//import * as TaskManager from 'expo-task-manager';
 import * as Notifications from 'expo-notifications';
 import * as Location from 'expo-location'; 
 
@@ -172,14 +172,24 @@ function AppNavigationShell() {
   useEffect(() => { checkFirstLaunch(); }, []);
 
   async function checkFirstLaunch() {
-    
-    try {
+  try {
+    // ONLY FOR TESTING
     await AsyncStorage.clear();
-    console.log("✅ Storage cleared. App reset to first launch state.");
+
+    const onboardingDone =
+      await AsyncStorage.getItem('onboarding_done');
+
+    if (onboardingDone === 'true') {
+      setFlow('login');
+    } else {
+      setFlow('onboarding');
+    }
+
   } catch (error) {
-    console.error("❌ Failed to clear storage:", error);
+    console.error(error);
+    setFlow('onboarding');
   }
-}
+} 
 
 
   async function handleOnboardingDone() {
@@ -223,7 +233,7 @@ Notifications.setNotificationHandler({
   }),
 });
 
-TaskManager.defineTask(GEOFENCE_TASK_NAME, async ({ data, error }: any) => {
+/*TaskManager.defineTask(GEOFENCE_TASK_NAME, async ({ data, error }: any) => {
   if (error) return;
 
   const eventType = data?.eventType;
@@ -247,4 +257,4 @@ TaskManager.defineTask(GEOFENCE_TASK_NAME, async ({ data, error }: any) => {
       trigger: null,
     });
   }
-});
+});*/
