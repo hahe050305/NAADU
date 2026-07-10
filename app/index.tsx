@@ -172,19 +172,15 @@ function AppNavigationShell() {
   useEffect(() => { checkFirstLaunch(); }, []);
 
   async function checkFirstLaunch() {
-    const seen     = await AsyncStorage.getItem('onboarding_done');
-    const playerId = await AsyncStorage.getItem('player_id');
-    const name     = await AsyncStorage.getItem('player_name');
-
-    if (playerId && name) {
-      setPlayer({ name });
-      setFlow('app');
-    } else if (seen) {
-      setFlow('login');
-    } else {
-      setFlow('onboarding');
-    }
+    
+    try {
+    await AsyncStorage.clear();
+    console.log("✅ Storage cleared. App reset to first launch state.");
+  } catch (error) {
+    console.error("❌ Failed to clear storage:", error);
   }
+}
+
 
   async function handleOnboardingDone() {
     await AsyncStorage.setItem('onboarding_done', 'true');
