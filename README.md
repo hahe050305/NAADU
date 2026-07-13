@@ -20,6 +20,12 @@ Every nearby landmark becomes a potential discovery zone where players can colle
 
 ---
 
+# 🎮 NAADU Gameplay 
+
+https://github.com/user-attachments/assets/fe2307b9-c44b-4779-8a9a-3f77014e6a69
+
+---
+
 # ⚙️ Engineering Decisions
 
 The architecture was designed to reduce unnecessary client-side computation while keeping the application responsive during continuous GPS tracking.
