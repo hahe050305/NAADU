@@ -2,6 +2,14 @@
 
 ### *A Hyper-Localized Live Exploration Game inspired by Pokémon GO.*
 
+
+
+# 🎮 NAADU Gameplay 
+
+https://github.com/user-attachments/assets/fe2307b9-c44b-4779-8a9a-3f77014e6a69
+
+---
+
 **NAADU** transforms everyday streets into an interactive game world. Instead of chasing fictional creatures, players explore **real-world locations**, discover collectibles called **Oli**, compete with nearby players, and climb live leaderboards simply by walking around their city.
 
 Built with **React Native (Expo)**, **Supabase**, **PostGIS**, and **OpenStreetMap**, NAADU focuses on delivering a lightweight, scalable, and real-time location gaming experience.
@@ -17,12 +25,6 @@ Most location-based applications stop at showing your position on a map.
 NAADU makes **your physical movement the gameplay itself.**
 
 Every nearby landmark becomes a potential discovery zone where players can collect Oli, earn points, and compete with friends—all by exploring the real world.
-
----
-
-# 🎮 NAADU Gameplay 
-
-https://github.com/user-attachments/assets/fe2307b9-c44b-4779-8a9a-3f77014e6a69
 
 ---
 
